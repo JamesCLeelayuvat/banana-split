@@ -24,3 +24,12 @@ paths:
   splits: data/splits
   features: data/features
   captions: data/captions/captions.jsonl
+
+# Decoder pre-training data: python -m src.data.phrases --source filosax
+# Same phrase cutting and split ratios as above, but split by tune (all 5 players' takes on a
+# tune land in one split) and written to its own folders, so Weimar's files are never touched.
+filosax:
+  raw: data/raw/filosax     # holds Backing/ and "Participant N/"; the annotation files are enough
+  bar_types: [0, 1, 2]      # sections to keep: 0 head, 1 written solo, 2 improvised solo
+  phrases: data/pretrain/filosax/phrases
+  splits: data/pretrain/filosax/splits

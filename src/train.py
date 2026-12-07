@@ -4,6 +4,16 @@ Usage: python -m src.train --config configs/train.yaml
        python -m src.train --conditioning none            # override train.yaml's conditioning
        python -m src.train --overfit-one-batch             # wiring check: loss should go near 0
 
+Decoder pre-training on Filosax, then fine-tuning on Weimar from its weights:
+       python -m src.train --config configs/pretrain_filosax.yaml
+       python -m src.train --config configs/finetune_weimar.yaml --init-from <run>/best.pt
+
+`data` in the config (or --data) picks the phrase source (src.data.phrases.SOURCES); only Weimar
+has captions, so Filosax runs use conditioning 'none' or 'chords'. --init-from copies every
+weight whose name matches from a checkpoint (the decoder and, from a 'chords' run, the chord
+encoder); the rest (text projection, segment embedding) starts fresh. Both runs must use the
+same model config.
+
 Logs to Weights & Biases when train.yaml has `log: wandb` (run `wandb login` once first):
 config, data sizes and parameter count at the start; train loss, lr and grad norm per step;
 val loss and perplexity per epoch. The best checkpoint (lowest val loss) goes to
@@ -24,7 +34,7 @@ from torch.utils.data import DataLoader
 
 from src.captions.features import load_bins
 from src.data.dataset import PhraseDataset, collate, load_captions
-from src.data.phrases import load_phrases
+from src.data.phrases import SOURCES, load_phrases, source_dirs
 from src.model.solo_model import SoloModel
 from src.tokens import remi
 
@@ -40,11 +50,11 @@ def load_config(path: str) -> tuple[dict, dict]:
     return cfg, model_cfg
 
 
-def data_version() -> str:
+def data_version(split_dir: Path) -> str:
     """Short hash of the split files, so runs on different data are told apart."""
     h = hashlib.sha1()
     for name in ("train", "val", "test"):
-        p = ROOT / "data" / "splits" / f"{name}.txt"
+        p = split_dir / f"{name}.txt"
         h.update(p.read_bytes() if p.exists() else b"")
     return h.hexdigest()[:8]
 
@@ -56,6 +66,22 @@ def lr_lambda(warmup: int, total: int):
         progress = min((step - warmup) / max(1, total - warmup), 1.0)
         return 0.5 * (1 + math.cos(math.pi * progress))
     return f
+
+
+def init_from(model: SoloModel, path: str | Path, device) -> list[str]:
+    """Copy every weight of a checkpoint whose name and shape match the model's.
+
+    Returns the names left at their fresh initialization. A matching name with a different shape
+    means the checkpoint was trained with another model config, which is an error."""
+    state = torch.load(path, map_location=device, weights_only=False)["model"]
+    own = model.state_dict()
+    wrong = [k for k in state if k in own and state[k].shape != own[k].shape]
+    if wrong:
+        raise ValueError(f"{path} was trained with a different model config: shapes differ for "
+                         f"{wrong[:4]}. Use the same model_config as the pre-training run.")
+    loaded = {k: v for k, v in state.items() if k in own}
+    model.load_state_dict(loaded, strict=False)
+    return [k for k in own if k not in loaded]
 
 
 def to_device(batch: dict, device) -> dict:
@@ -91,7 +117,8 @@ class Logger:
             import wandb
             self.run = wandb.init(project=cfg.get("wandb_project", "jazz-solo-gen"),
                                   entity=cfg.get("wandb_entity"), name=run_name,
-                                  group=cfg["conditioning"],
+                                  group=cfg["conditioning"], job_type=cfg.get("job_type", "train"),
+                                  tags=[cfg["data"], cfg["conditioning"]],
                                   config={"train": cfg, "model": model_cfg})
 
     def config(self, **kv):
@@ -119,13 +146,23 @@ def main():
                     help="override train.yaml's conditioning")
     ap.add_argument("--max-epochs", type=int, help="override train.yaml's max_epochs")
     ap.add_argument("--no-wandb", action="store_true", help="don't log, whatever train.yaml says")
+    ap.add_argument("--data", choices=SOURCES, help="override the config's data source")
+    ap.add_argument("--init-from", help="checkpoint to start from (e.g. a pre-trained decoder)")
+    ap.add_argument("--checkpoint-dir", help="override checkpoint_dir (e.g. a Google Drive folder)")
     args = ap.parse_args()
     cfg, model_cfg = load_config(args.config)
     if args.conditioning:
         cfg["conditioning"] = args.conditioning
     if args.max_epochs:
         cfg["max_epochs"] = args.max_epochs
-    cond = cfg["conditioning"]
+    cfg["data"] = args.data or cfg.get("data", "weimar")
+    if args.init_from:
+        cfg["init_from"] = args.init_from
+    if args.checkpoint_dir:
+        cfg["checkpoint_dir"] = args.checkpoint_dir
+    cond, source = cfg["conditioning"], cfg["data"]
+    if cond == "full" and source != "weimar":
+        raise ValueError(f"conditioning=full needs captions, which only Weimar has (data={source})")
 
     random.seed(cfg["seed"])
     torch.manual_seed(cfg["seed"])
@@ -141,21 +178,26 @@ def main():
             raise FileNotFoundError(f"conditioning=full needs captions at {cap_path} (H2)")
         captions = load_captions(cap_path)
         register_bins = load_bins()  # keep register captions true under transposition
+    split_dir = source_dirs(source, data_cfg)[1]
     max_len = model_cfg["max_len"] + 1  # +1: the model sees L-1 tokens after the shift
-    train_set = PhraseDataset(load_phrases("train"), max_len,
+    train_set = PhraseDataset(load_phrases("train", source), max_len,
                               transpose=(data_cfg["transpose"]["min"], data_cfg["transpose"]["max"]),
                               captions=captions, caption_dropout=cfg["caption_dropout"],
                               seed=cfg["seed"], register_bins=register_bins)
-    val_set = PhraseDataset(load_phrases("val"), max_len, captions=captions, random_caption=False)
+    val_set = PhraseDataset(load_phrases("val", source), max_len, captions=captions,
+                            random_caption=False)
     bs = cfg["batch_size"]
     gen = torch.Generator().manual_seed(cfg["seed"])
     train_loader = DataLoader(train_set, bs, shuffle=True, collate_fn=collate, generator=gen)
     val_loader = DataLoader(val_set, bs, shuffle=False, collate_fn=collate)
     print(f"train {len(train_set)} phrases ({train_set.n_dropped} over {max_len} tokens dropped), "
-          f"val {len(val_set)} ({val_set.n_dropped} dropped), device {device}")
+          f"val {len(val_set)} ({val_set.n_dropped} dropped), data {source}, device {device}")
 
     # ---- model, optimizer
     model = SoloModel(model_cfg, cond).to(device)
+    if cfg.get("init_from"):
+        fresh = init_from(model, ROOT / cfg["init_from"], device)
+        print(f"initialized from {cfg['init_from']}; fresh: {', '.join(fresh) or 'none'}")
     trainable = [p for p in model.parameters() if p.requires_grad]
     n_params = sum(p.numel() for p in trainable)
     opt = torch.optim.AdamW(trainable, lr=cfg["lr"], weight_decay=cfg["weight_decay"])
@@ -169,12 +211,16 @@ def main():
     clip = cfg.get("grad_clip", 1.0)
 
     run_name = f"{cond}-{Path(cfg['model_config']).stem}-{time.strftime('%m%d-%H%M')}"
+    if source != "weimar":
+        run_name = f"{source}-{run_name}"
+    if cfg.get("init_from"):
+        run_name = f"ft-{run_name}"
     if args.overfit_one_batch:
         run_name = "overfit-" + run_name
     use_wandb = cfg.get("log") == "wandb" and not args.no_wandb
     logger = Logger(cfg, model_cfg, run_name, use_wandb)
     logger.config(n_params=n_params, n_train=len(train_set), n_val=len(val_set),
-                  data_version=data_version(), device=str(device), run_name=run_name)
+                  data_version=data_version(split_dir), device=str(device), run_name=run_name)
     print(f"{run_name}: {n_params / 1e6:.2f}M trainable parameters")
 
     # ---- overfit one batch
@@ -226,7 +272,7 @@ def main():
             best, bad_epochs = val, 0
             torch.save({"model": model.state_dict(), "model_cfg": model_cfg, "train_cfg": cfg,
                         "conditioning": cond, "epoch": epoch, "step": step, "val_loss": val,
-                        "data_version": data_version()}, ckpt_dir / "best.pt")
+                        "data_version": data_version(split_dir)}, ckpt_dir / "best.pt")
             logger.summary(best_val_loss=val, best_val_ppl=math.exp(val), best_epoch=epoch)
         else:
             bad_epochs += 1

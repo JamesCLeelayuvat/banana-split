@@ -154,6 +154,16 @@ The model trains with plain next-token cross-entropy and teacher forcing. The te
 4. Train the full model (chords + text).
 5. Stretch: pretrain the decoder on MidiCaps melody tracks, then fine-tune steps 3–4.
 
+**Decoder pre-training on Filosax.** Filosax is kept apart from Weimar: it has no captions, so it pre-trains the decoder and chord encoder (`conditioning: chords`), and the full model is then fine-tuned on Weimar from those weights. `notebooks/pretrain_filosax_colab.ipynb` runs every step on Colab, with W&B logging and checkpoints on Drive.
+
+```
+python -m src.data.phrases --source filosax          # data/raw/filosax -> data/pretrain/filosax/, split by tune
+python -m src.train --config configs/pretrain_filosax.yaml
+python -m src.train --config configs/finetune_weimar.yaml --init-from outputs/checkpoints/<run>/best.pt
+```
+
+Both runs must use the same model config. `--init-from` copies every weight whose name matches; the text projection and segment embedding start fresh. Compare the fine-tuned run against a from-scratch full run on the same Weimar split.
+
 **Compute.** The full model is small enough for one cloud GPU (a Colab or class-provided T4 is fine). If we only have CPUs, use the small configuration in Model architecture and fewer augmented keys. Log every run (config, data version, validation loss) in one shared sheet or Weights & Biases project.
 
 ## Inference

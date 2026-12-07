@@ -13,7 +13,12 @@ Phrase JSON:
 Files: one JSON per solo, data/phrases/<solo_id>.json, holding the list of that solo's phrases.
 Splits: data/splits/{train,val,test}.txt, one solo_id per line. Use load_phrases(split) to read.
 
-Run:  python -m src.data.phrases
+Sources (configs/data.yaml): "weimar" (the captioned training data, paths above) and "filosax"
+(decoder pre-training: its own phrase and split folders under data/pretrain/filosax/, split by
+tune so all five players' takes on one tune land in the same split).
+
+Run:  python -m src.data.phrases                     # Weimar
+      python -m src.data.phrases --source filosax    # Filosax; raw folder from data.yaml or --raw
 """
 from __future__ import annotations
 
@@ -26,11 +31,21 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 DATA_CONFIG = ROOT / "configs" / "data.yaml"
 SPLITS = ("train", "val", "test")
+SOURCES = ("weimar", "filosax")
 
 
 def _config() -> dict:
     with open(DATA_CONFIG) as f:
         return yaml.safe_load(f)
+
+
+def source_dirs(source: str = "weimar", cfg: dict | None = None) -> tuple[Path, Path]:
+    """(phrase dir, split dir) of a data source."""
+    if source not in SOURCES:
+        raise ValueError(f"source must be one of {SOURCES}, got {source!r}")
+    cfg = cfg or _config()
+    paths = cfg["paths"] if source == "weimar" else cfg[source]
+    return ROOT / paths["phrases"], ROOT / paths["splits"]
 
 
 def quantize(solo: dict, ticks_per_beat: int = 12) -> dict:
@@ -118,21 +133,33 @@ def split_by_solo(
     seed: int = 0,
     heldout: set[str] | None = None,
     out_dir: str | Path | None = None,
+    group_of: dict[str, str] | None = None,
 ) -> dict[str, list[str]]:
     """Write data/splits/{train,val,test}.txt.
 
     Solos are shuffled with `seed` and divided by `ratios`. Solo ids in `heldout` (whole tunes
-    kept out as an unseen-changes test) always go to test, on top of its share.
+    kept out as an unseen-changes test) always go to test, on top of its share. With `group_of`
+    (solo_id -> group, e.g. the tune), whole groups are shuffled and divided instead, so solos
+    of one group never land in different splits.
     """
     heldout = set(heldout or ())
-    rest = sorted(s for s in solo_ids if s not in heldout)
-    random.Random(seed).shuffle(rest)
-    n_train = round(ratios[0] * len(rest))
-    n_val = round(ratios[1] * len(rest))
+    group_of = group_of or {s: s for s in solo_ids}
+    members: dict[str, list[str]] = {}
+    for s in solo_ids:
+        if s not in heldout:
+            members.setdefault(group_of[s], []).append(s)
+    groups = sorted(members)
+    random.Random(seed).shuffle(groups)
+    n_train = round(ratios[0] * len(groups))
+    n_val = round(ratios[1] * len(groups))
+
+    def take(gs):
+        return sorted(s for g in gs for s in members[g])
+
     splits = {
-        "train": sorted(rest[:n_train]),
-        "val": sorted(rest[n_train : n_train + n_val]),
-        "test": sorted(rest[n_train + n_val :] + list(heldout & set(solo_ids))),
+        "train": take(groups[:n_train]),
+        "val": take(groups[n_train : n_train + n_val]),
+        "test": sorted(take(groups[n_train + n_val :]) + list(heldout & set(solo_ids))),
     }
     out_dir = Path(out_dir) if out_dir else ROOT / _config()["paths"]["splits"]
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -141,14 +168,13 @@ def split_by_solo(
     return splits
 
 
-def load_phrases(split: str | None = None) -> list[dict]:
-    """Read phrases back from data/phrases/, for one split or (split=None) all of them."""
-    paths = _config()["paths"]
-    phrase_dir = ROOT / paths["phrases"]
+def load_phrases(split: str | None = None, source: str = "weimar") -> list[dict]:
+    """Read a source's phrases back, for one split or (split=None) all of them."""
+    phrase_dir, split_dir = source_dirs(source)
     if split is None:
         files = sorted(phrase_dir.glob("*.json"))
     else:
-        ids = (ROOT / paths["splits"] / f"{split}.txt").read_text().split()
+        ids = (split_dir / f"{split}.txt").read_text().split()
         files = [phrase_dir / f"{s}.json" for s in ids]
     out = []
     for f in files:
@@ -156,20 +182,27 @@ def load_phrases(split: str | None = None) -> list[dict]:
     return out
 
 
-def build(verbose: bool = True) -> dict[str, list[str]]:
-    """Load every solo, cut phrases, write data/phrases/*.json and the split files."""
-    from src.data import load_weimar
+def build(source: str = "weimar", raw: str | Path | None = None,
+          verbose: bool = True) -> dict[str, list[str]]:
+    """Load every solo of a source, cut phrases, write its phrase JSONs and split files.
 
+    Weimar and Filosax are kept apart: only Weimar has captions, and Filosax is for
+    pre-training the decoder."""
     cfg = _config()
-    solos = load_weimar.load_solos(verbose=verbose)
-    try:
+    group_of = None
+    if source == "weimar":
+        from src.data import load_weimar
+        solos = load_weimar.load_solos(raw or load_weimar.DEFAULT_DB, verbose=verbose)
+    elif source == "filosax":
         from src.data import load_filosax
-        solos += load_filosax.load_solos()
-    except (NotImplementedError, FileNotFoundError):
-        if verbose:
-            print("Filosax not available, using Weimar only")
+        fcfg = cfg["filosax"]
+        solos = load_filosax.load_solos(raw or fcfg["raw"], bar_types=fcfg["bar_types"],
+                                        verbose=verbose)
+        group_of = {s["solo_id"]: s["meta"]["tune"] for s in solos}
+    else:
+        raise ValueError(f"source must be one of {SOURCES}, got {source!r}")
 
-    phrase_dir = ROOT / cfg["paths"]["phrases"]
+    phrase_dir, split_dir = source_dirs(source, cfg)
     phrase_dir.mkdir(parents=True, exist_ok=True)
     kept, n_phrases = [], 0
     for solo in solos:
@@ -195,6 +228,8 @@ def build(verbose: bool = True) -> dict[str, list[str]]:
         ratios=(sp["train"], sp["val"], sp["test"]),
         seed=sp["seed"],
         heldout=heldout,
+        out_dir=split_dir,
+        group_of=group_of,
     )
     if verbose:
         print(f"{n_phrases} phrases from {len(kept)} solos -> {phrase_dir}")
@@ -204,4 +239,11 @@ def build(verbose: bool = True) -> dict[str, list[str]]:
 
 
 if __name__ == "__main__":
-    build()
+    import argparse
+
+    ap = argparse.ArgumentParser(description="Cut phrases and write splits for one data source")
+    ap.add_argument("--source", choices=SOURCES, default="weimar")
+    ap.add_argument("--raw", help="raw data path (Weimar .db file or Filosax folder); "
+                                  "default from configs/data.yaml")
+    args = ap.parse_args()
+    build(args.source, args.raw)

@@ -1,0 +1,28 @@
+# Fine-tune a pre-trained decoder on Weimar with captions:
+#   python -m src.train --config configs/finetune_weimar.yaml --init-from <pretrain run>/best.pt
+# Same as train.yaml but with a lower peak lr and shorter warmup, so the pre-trained weights are
+# adjusted rather than overwritten. The text projection and segment embedding still start fresh.
+data: weimar
+job_type: finetune
+model_config: configs/model_small.yaml   # must match the pre-training run
+conditioning: full
+
+optimizer: adamw
+lr: 1.0e-4
+weight_decay: 0.01
+warmup_steps: 300
+schedule: cosine
+batch_size: 32
+max_epochs: 100
+dropout: 0.1
+label_smoothing: 0.1
+caption_dropout: 0.15
+early_stop_patience: 5
+seed: 0
+
+checkpoint_dir: outputs/checkpoints
+log: wandb
+wandb_project: jazz-solo-gen
+wandb_entity: null
+grad_clip: 1.0
+overfit_steps: 500
