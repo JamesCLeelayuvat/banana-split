@@ -7,7 +7,7 @@ weight_decay: 0.01
 warmup_steps: 1000
 schedule: cosine
 batch_size: 32
-max_epochs: 100
+max_epochs: 25                # cosine decay spans this; runs early-stopped well before 100
 dropout: 0.1                # raise to 0.2 if overfitting
 label_smoothing: 0.1
 caption_dropout: 0.15       # empty caption -> enables classifier-free guidance
