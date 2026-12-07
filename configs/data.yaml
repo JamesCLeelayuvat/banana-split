@@ -33,3 +33,11 @@ filosax:
   bar_types: [0, 1, 2]      # sections to keep: 0 head, 1 written solo, 2 improvised solo
   phrases: data/pretrain/filosax/phrases
   splits: data/pretrain/filosax/splits
+
+# Non-jazz pre-training data: python -m src.data.phrases --source pop909
+# git clone https://github.com/music-x-lab/POP909-Dataset data/raw/pop909  (MIT license, ~75 MB)
+# Lead melody + chords of 909 pop songs, cut into regular 4/4 segments; split by song.
+pop909:
+  raw: data/raw/pop909      # the cloned repo, or the folder holding 001/ ... 909/
+  phrases: data/pretrain/pop909/phrases
+  splits: data/pretrain/pop909/splits

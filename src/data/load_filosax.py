@@ -33,9 +33,10 @@ How the annotations are turned into that:
 from __future__ import annotations
 
 import json
-import re
 from bisect import bisect_left
 from pathlib import Path
+
+from src.data.chords import harte_to_symbol
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_HOME = ROOT / "data" / "raw" / "filosax"
@@ -43,32 +44,6 @@ BEATS_PER_BAR = 4
 TICKS_PER_BEAT = 24  # Filosax's crochet_num
 NO_CHORD = "NC"
 BAR_TYPES = (0, 1, 2)  # head, written solo, improvised solo
-
-# Harte shorthands -> suffixes chords.parse understands
-_HARTE = {
-    "": "", "maj": "", "min": "-", "aug": "+", "dim": "o",
-    "maj7": "j7", "min7": "-7", "7": "7", "dim7": "o7", "hdim7": "m7b5", "minmaj7": "-j7",
-    "maj6": "6", "min6": "-6", "9": "9", "maj9": "j9", "min9": "-9",
-    "11": "11", "min11": "-11", "13": "13", "maj13": "j13", "min13": "-13",
-    "sus2": "sus", "sus4": "sus",
-}
-_HARTE_RE = re.compile(r"^([^:/(]+)(?::([^/(]*))?(\([^)]*\))?(/.*)?$")
-
-
-def harte_to_symbol(harte: str) -> str:
-    """JAMS/Harte chord label -> lead-sheet spelling for chords.parse ("N" -> "NC")."""
-    s = harte.strip()
-    if s in ("", "N", "X"):
-        return NO_CHORD
-    m = _HARTE_RE.match(s)
-    if not m:
-        return s
-    root, shorthand, ext, _bass = m.groups()
-    suffix = _HARTE.get(shorthand or "", shorthand or "")
-    if ext:  # extensions/alterations, e.g. (b9,#11) -> b9#11, which parse reads as 7alt
-        suffix += ext.strip("()").replace(",", "").replace("*", "")
-    return root + suffix
-
 
 def _load_grid(jams_path: Path) -> tuple[str, list[str]] | None:
     """Tune title and one chord symbol per beat, or None if the grid is not 4/4."""

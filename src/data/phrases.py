@@ -13,12 +13,13 @@ Phrase JSON:
 Files: one JSON per solo, data/phrases/<solo_id>.json, holding the list of that solo's phrases.
 Splits: data/splits/{train,val,test}.txt, one solo_id per line. Use load_phrases(split) to read.
 
-Sources (configs/data.yaml): "weimar" (the captioned training data, paths above) and "filosax"
-(decoder pre-training: its own phrase and split folders under data/pretrain/filosax/, split by
-tune so all five players' takes on one tune land in the same split).
+Sources (configs/data.yaml): "weimar" (the captioned training data, paths above), and for
+decoder pre-training "filosax" and "pop909", each with its own phrase and split folders under
+data/pretrain/<source>/. Pre-training splits are by tune (Filosax: all five players' takes) or
+song (POP909: all its 4/4 segments), so one piece never lands in two splits.
 
 Run:  python -m src.data.phrases                     # Weimar
-      python -m src.data.phrases --source filosax    # Filosax; raw folder from data.yaml or --raw
+      python -m src.data.phrases --source pop909     # raw folder from data.yaml or --raw
 """
 from __future__ import annotations
 
@@ -31,7 +32,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 DATA_CONFIG = ROOT / "configs" / "data.yaml"
 SPLITS = ("train", "val", "test")
-SOURCES = ("weimar", "filosax")
+SOURCES = ("weimar", "filosax", "pop909")
 
 
 def _config() -> dict:
@@ -199,6 +200,10 @@ def build(source: str = "weimar", raw: str | Path | None = None,
         solos = load_filosax.load_solos(raw or fcfg["raw"], bar_types=fcfg["bar_types"],
                                         verbose=verbose)
         group_of = {s["solo_id"]: s["meta"]["tune"] for s in solos}
+    elif source == "pop909":
+        from src.data import load_pop909
+        solos = load_pop909.load_solos(raw or cfg["pop909"]["raw"], verbose=verbose)
+        group_of = {s["solo_id"]: s["meta"]["song"] for s in solos}
     else:
         raise ValueError(f"source must be one of {SOURCES}, got {source!r}")
 
@@ -243,7 +248,7 @@ if __name__ == "__main__":
 
     ap = argparse.ArgumentParser(description="Cut phrases and write splits for one data source")
     ap.add_argument("--source", choices=SOURCES, default="weimar")
-    ap.add_argument("--raw", help="raw data path (Weimar .db file or Filosax folder); "
+    ap.add_argument("--raw", help="raw data path (Weimar .db file, Filosax or POP909 folder); "
                                   "default from configs/data.yaml")
     args = ap.parse_args()
     build(args.source, args.raw)

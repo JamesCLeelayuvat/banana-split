@@ -1,0 +1,27 @@
+# Decoder pre-training on POP909 (pop melodies, no captions): python -m src.train --config configs/pretrain_pop909.yaml
+# Build the data first: python -m src.data.phrases --source pop909
+# Then fine-tune on Weimar with configs/finetune_weimar.yaml --init-from <this run>/best.pt.
+data: pop909
+job_type: pretrain
+model_config: configs/model_small.yaml   # the fine-tuning run must use the same model config
+conditioning: chords        # trains the decoder and the chord encoder; 'none' = decoder only
+
+optimizer: adamw
+lr: 3.0e-4
+weight_decay: 0.01
+warmup_steps: 1000
+schedule: cosine
+batch_size: 32
+max_epochs: 100
+dropout: 0.1
+label_smoothing: 0.1
+caption_dropout: 0.0        # no captions in POP909
+early_stop_patience: 5
+seed: 0
+
+checkpoint_dir: outputs/checkpoints     # on Colab, pass --checkpoint-dir on Google Drive
+log: wandb
+wandb_project: jazz-solo-gen
+wandb_entity: null
+grad_clip: 1.0
+overfit_steps: 500

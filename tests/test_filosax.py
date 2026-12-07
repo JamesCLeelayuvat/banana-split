@@ -4,8 +4,8 @@ import json
 import pytest
 import torch
 
-from src.data.chords import parse
-from src.data.load_filosax import harte_to_symbol, load_solos
+from src.data.chords import harte_to_symbol, parse
+from src.data.load_filosax import load_solos
 from src.data.phrases import split_by_solo
 from src.model.solo_model import SoloModel
 from src.train import init_from

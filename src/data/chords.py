@@ -2,6 +2,7 @@
 
 Handles Weimar notation (C-7, Bbj7, Ebj7911#, C79b, Fsus7913, Bo7, G+7, F/A) as well as common
 lead-sheet spellings (Cmaj7, Dm7, Bm7b5, Bdim7, G7alt, A7sus4). Slash basses are dropped.
+harte_to_symbol() re-spells Harte/JAMS labels (Filosax, POP909: "Bb:min7", "C#:7(b9)") first.
 """
 from __future__ import annotations
 
@@ -98,3 +99,29 @@ def transpose(chord: tuple[int, str] | None, semitones: int) -> tuple[int, str] 
         return None
     root, quality = chord
     return ((root + semitones) % 12, quality)
+
+
+# Harte shorthands -> suffixes chords.parse understands
+_HARTE = {
+    "": "", "maj": "", "min": "-", "aug": "+", "dim": "o",
+    "maj7": "j7", "min7": "-7", "7": "7", "dim7": "o7", "hdim7": "m7b5", "minmaj7": "-j7",
+    "maj6": "6", "min6": "-6", "9": "9", "maj9": "j9", "min9": "-9",
+    "11": "11", "min11": "-11", "13": "13", "maj13": "j13", "min13": "-13",
+    "sus2": "sus", "sus4": "sus",
+}
+_HARTE_RE = re.compile(r"^([^:/(]+)(?::([^/(]*))?(\([^)]*\))?(/.*)?$")
+
+
+def harte_to_symbol(harte: str) -> str:
+    """JAMS/Harte chord label -> lead-sheet spelling for chords.parse ("N" -> "NC")."""
+    s = harte.strip()
+    if s in ("", "N", "X"):
+        return NO_CHORD
+    m = _HARTE_RE.match(s)
+    if not m:
+        return s
+    root, shorthand, ext, _bass = m.groups()
+    suffix = _HARTE.get(shorthand or "", shorthand or "")
+    if ext:  # extensions/alterations, e.g. (b9,#11) -> b9#11, which parse reads as 7alt
+        suffix += ext.strip("()").replace(",", "").replace("*", "")
+    return root + suffix

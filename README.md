@@ -154,11 +154,12 @@ The model trains with plain next-token cross-entropy and teacher forcing. The te
 4. Train the full model (chords + text).
 5. Stretch: pretrain the decoder on MidiCaps melody tracks, then fine-tune steps 3–4.
 
-**Decoder pre-training on Filosax.** Filosax is kept apart from Weimar: it has no captions, so it pre-trains the decoder and chord encoder (`conditioning: chords`), and the full model is then fine-tuned on Weimar from those weights. `notebooks/pretrain_filosax_colab.ipynb` runs every step on Colab, with W&B logging and checkpoints on Drive.
+**Decoder pre-training.** A larger uncaptioned melody dataset pre-trains the decoder and chord encoder (`conditioning: chords`), and the full model is then fine-tuned on Weimar from those weights. The default source is [POP909](https://github.com/music-x-lab/POP909-Dataset) (909 pop songs, lead melody + chords, MIT license; cut into regular 4/4 segments, ~20k training phrases, split by song). Filosax (jazz sax, needs Zenodo approval) is supported too. `notebooks/pretrain_colab.ipynb` runs every step on Colab, with W&B logging and checkpoints on Drive.
 
 ```
-python -m src.data.phrases --source filosax          # data/raw/filosax -> data/pretrain/filosax/, split by tune
-python -m src.train --config configs/pretrain_filosax.yaml
+git clone https://github.com/music-x-lab/POP909-Dataset data/raw/pop909
+python -m src.data.phrases --source pop909           # -> data/pretrain/pop909/, split by song
+python -m src.train --config configs/pretrain_pop909.yaml
 python -m src.train --config configs/finetune_weimar.yaml --init-from outputs/checkpoints/<run>/best.pt
 ```
 
