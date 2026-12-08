@@ -9,6 +9,7 @@ temperature: 1.0            # sample broadly so pairs differ
 top_p: 0.95
 gen_guidance: 1.0           # sample the model's own distribution (no CFG) for training pairs
 rounds: 2                   # regenerate pairs from the improved model; the reference stays fixed
+gen_batch: 32               # prompts sampled together (x samples_per_prompt rows; x2 with guidance)
 
 # ---- reward
 reward_features: [register, density, contour, rhythm, harmony]   # judged when the caption mentions them

@@ -99,11 +99,23 @@ class Grammar:
         self._pitch_mask = self._mask([i for p, i in V.pitch.items() if lo <= p <= hi])
         self._dur_mask = self._mask(V.duration)
 
+    _cache: dict = {}
+
     @staticmethod
     def _mask(ids) -> torch.Tensor:
-        m = torch.zeros(_vocab().size, dtype=torch.bool)
-        m[list(ids)] = True
+        """Shared (read-only) mask for a set of ids; built once per distinct set."""
+        key = tuple(ids)
+        m = Grammar._cache.get(key)
+        if m is None:
+            m = torch.zeros(_vocab().size, dtype=torch.bool)
+            m[list(key)] = True
+            Grammar._cache[key] = m
         return m
+
+    def context(self) -> tuple[int, int]:
+        """(bar_pos, beat) of the last token fed in, as remi.token_context computes them."""
+        pos = max(self.pos, 0)
+        return pos, max(self.bars_seen - 1, 0) * remi.BEATS_PER_BAR + pos // remi.TICKS_PER_BEAT
 
     @property
     def done(self) -> bool:
@@ -176,51 +188,77 @@ def sample(model: SoloModel, chords: list[str], text: str = "", bars: int | None
     Returns phrase dicts {"notes", "bars", "chords", "text", "tokens"}, notes in ticks as in
     data/phrases. `text` is ignored unless the model was trained with conditioning='full'.
     """
+    if bars is not None and len(chords) != bars * remi.BEATS_PER_BAR:
+        raise ValueError(f"{len(chords)} chords for {bars} bars: need one per beat")
+    return sample_batch(model, [(chords, text)], n=n, temperature=temperature, top_p=top_p,
+                        guidance=guidance, seed=seed, pitch_range=pitch_range)[0]
+
+
+@torch.no_grad()
+def sample_batch(model: SoloModel, jobs: list[tuple[list[str], str]], n: int = 1,
+                 temperature: float = 0.9, top_p: float = 0.9, guidance: float = 2.0,
+                 seed: int | None = None, pitch_range: tuple[int, int] | None = None
+                 ) -> list[list[dict]]:
+    """n phrases for each (chords, text) job, all sampled together in one batch.
+
+    Returns one list of n phrase dicts per job, as sample() does. Each step runs one forward
+    pass over every row (plus an unconditioned copy of each row when guidance is on).
+    """
     model.eval()
     device = next(model.parameters()).device
-    beats_per_bar = remi.BEATS_PER_BAR
-    bars = bars or len(chords) // beats_per_bar
-    if len(chords) != bars * beats_per_bar:
-        raise ValueError(f"{len(chords)} chords for {bars} bars: need one per beat")
+    for chords, _ in jobs:
+        if not chords or len(chords) % remi.BEATS_PER_BAR:
+            raise ValueError(f"{len(chords)} chords: need one per beat, whole bars")
     max_len = model.decoder.max_len
     generator = torch.Generator(device).manual_seed(seed) if seed is not None else None
 
-    use_text = model.conditioning == "full" and bool(text.strip())
-    guided = use_text and guidance != 1.0
-    rows = 2 * n if guided else n
-    chord_ids = torch.tensor([[chord_vocab.chord_to_id(parse(c)) for c in chords]] * rows,
-                             device=device)
-    captions = [text if use_text else ""] * n + ([""] * n if guided else [])
+    texts = [text if model.conditioning == "full" and text.strip() else "" for _, text in jobs]
+    guided = guidance != 1.0 and any(texts)
+    R = len(jobs) * n                       # sampled rows; job j owns rows j*n .. j*n+n-1
+    rows = 2 * R if guided else R           # the second half are the unconditioned copies
+    job_of = [j for j in range(len(jobs)) for _ in range(n)]
+    N = max(len(c) for c, _ in jobs)
+    chord_rows = [[chord_vocab.chord_to_id(parse(c)) for c in jobs[j][0]] for j in job_of]
+    chord_rows = [r + [chord_vocab.PAD_ID] * (N - len(r)) for r in chord_rows]
+    chord_ids = torch.tensor(chord_rows * (2 if guided else 1), device=device)
+    captions = [texts[j] for j in job_of] + ([""] * R if guided else [])
     static = {"chord_ids": chord_ids, "captions": captions}
     memory = model.encode(static)
 
     V = _vocab()
-    grammars = [Grammar(bars, max_len, pitch_range) for _ in range(n)]
-    seqs = [[V.bos] for _ in range(n)]
+    grammars = [Grammar(len(jobs[j][0]) // remi.BEATS_PER_BAR, max_len, pitch_range) for j in job_of]
+    ids = torch.full((rows, max_len), V.pad, dtype=torch.long, device=device)
+    bar_pos = torch.zeros((rows, max_len), dtype=torch.long, device=device)
+    beat = torch.zeros((rows, max_len), dtype=torch.long, device=device)
+    ids[:, 0] = V.bos
     for g in grammars:
         g.step(V.bos)
-    while not all(g.done for g in grammars) and len(seqs[0]) < max_len:
-        ids = torch.tensor(seqs + (seqs if guided else []), device=device)
-        ctx = [remi.token_context(s) for s in seqs]
-        bar_pos = torch.tensor([c[0] for c in ctx] * (2 if guided else 1), device=device)
-        beat = torch.tensor([c[1] for c in ctx] * (2 if guided else 1), device=device)
-        logits = model({**static, "ids": ids, "bar_pos": bar_pos, "beat": beat},
-                       memory=memory)[:, -1].float()
+    t = 1                                   # tokens so far in every row
+    while not all(g.done for g in grammars) and t < max_len:
+        logits = model({**static, "ids": ids[:, :t], "bar_pos": bar_pos[:, :t],
+                        "beat": beat[:, :t]}, memory=memory)[:, -1].float()
         if guided:
-            cond, uncond = logits[:n], logits[n:]
+            cond, uncond = logits[:R], logits[R:]
             logits = uncond + guidance * (cond - uncond)
         mask = torch.stack([g.allowed() for g in grammars]).to(device)
-        logits = logits.masked_fill(~mask, float("-inf"))
-        nxt = nucleus(logits, temperature, top_p, generator).tolist()
-        for s, g, t in zip(seqs, grammars, nxt):
-            g.step(t)
-            s.append(t)
+        nxt = nucleus(logits.masked_fill(~mask, float("-inf")), temperature, top_p, generator)
+        ctx = []
+        for g, tok in zip(grammars, nxt.tolist()):
+            g.step(tok)
+            ctx.append(g.context())
+        ctx = torch.tensor(ctx, device=device)
+        reps = 2 if guided else 1
+        ids[:, t] = nxt.repeat(reps)
+        bar_pos[:, t] = ctx[:, 0].repeat(reps)
+        beat[:, t] = ctx[:, 1].repeat(reps)
+        t += 1
 
-    out = []
-    for s in seqs:
-        phrase = remi.decode(s)
-        out.append({**phrase, "chords": list(chords), "text": text if use_text else "",
-                    "tokens": s[:s.index(V.eos) + 1] if V.eos in s else s})
+    seqs = ids[:R, :t].tolist()
+    out = [[] for _ in jobs]
+    for j, s in zip(job_of, seqs):
+        if V.eos in s:
+            s = s[:s.index(V.eos) + 1]
+        out[j].append({**remi.decode(s), "chords": list(jobs[j][0]), "text": texts[j], "tokens": s})
     return out
 
 

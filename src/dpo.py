@@ -45,7 +45,7 @@ from src.captions.features import compute_features, load_bins, to_words
 from src.data.chords import parse
 from src.data.dataset import PhraseDataset, collate, load_captions
 from src.data.phrases import load_phrases
-from src.generate import load_model, sample
+from src.generate import load_model, sample_batch
 from src.model.solo_model import SoloModel
 from src.tokens import chord_vocab, remi
 from src.train import Logger, evaluate
@@ -113,14 +113,27 @@ def to_item(tokens: list[int], chords: list[str], caption: str) -> dict:
             "chord_ids": [chord_vocab.chord_to_id(parse(c)) for c in chords]}
 
 
+def _sample_prompts(model: SoloModel, prompts: list[dict], n: int, temperature: float,
+                    top_p: float, guidance: float, seed: int, cfg: dict, what: str):
+    """Yield n samples per prompt, generating gen_batch prompts at a time."""
+    size = cfg.get("gen_batch", 32)
+    t0 = time.time()
+    for k in range(0, len(prompts), size):
+        chunk = prompts[k:k + size]
+        yield from sample_batch(model, [(p["chords"], p["caption"]) for p in chunk], n=n,
+                                temperature=temperature, top_p=top_p, guidance=guidance,
+                                seed=seed + k)
+        done = min(k + size, len(prompts))
+        print(f"  {what}: {done}/{len(prompts)} prompts ({time.time() - t0:.0f}s)", flush=True)
+
+
 def make_pairs(model: SoloModel, prompts: list[dict], bins: dict, cfg: dict, seed: int) -> tuple[list, dict]:
     """Sample, score, and keep (chosen, rejected) items per prompt. Returns (pairs, stats)."""
     eos = remi.vocab()[remi.EOS]
     pairs, best, worst, all_r = [], [], [], []
-    for i, pr in enumerate(prompts):
-        outs = sample(model, pr["chords"], pr["caption"], n=cfg["samples_per_prompt"],
-                      temperature=cfg["temperature"], top_p=cfg["top_p"],
-                      guidance=cfg["gen_guidance"], seed=seed + i)
+    for pr, outs in zip(prompts, _sample_prompts(model, prompts, cfg["samples_per_prompt"],
+                                                 cfg["temperature"], cfg["top_p"],
+                                                 cfg["gen_guidance"], seed, cfg, "pairs")):
         outs = [o for o in outs if o["tokens"][-1] == eos]  # unfinished samples can't be scored
         if len(outs) < 2:
             continue
@@ -176,10 +189,9 @@ def eval_policy(model: SoloModel, prompts: list[dict], bins: dict, cfg: dict) ->
     """Sample held-out prompts as at inference and score them. Returns (metrics, table rows)."""
     rewards, matches, ctrs, phrases, rows = [], [], [], [], []
     per_feature = {f: [] for f in MENTIONS}
-    for i, pr in enumerate(prompts):
-        outs = sample(model, pr["chords"], pr["caption"], n=cfg["eval_samples"],
-                      temperature=cfg["eval_temperature"], top_p=cfg["top_p"],
-                      guidance=cfg["eval_guidance"], seed=10_000 + i)
+    for pr, outs in zip(prompts, _sample_prompts(model, prompts, cfg["eval_samples"],
+                                                 cfg["eval_temperature"], cfg["top_p"],
+                                                 cfg["eval_guidance"], 10_000, cfg, "eval")):
         for o in outs:
             r = reward(o, pr["target"], bins, cfg["chord_tone_weight"])
             rewards.append(r["reward"])
