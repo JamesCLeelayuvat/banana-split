@@ -165,6 +165,12 @@ python -m src.train --config configs/finetune_weimar.yaml --init-from outputs/ch
 
 Both runs must use the same model config. `--init-from` copies every weight whose name matches; the text projection and segment embedding start fresh. Compare the fine-tuned run against a from-scratch full run on the same Weimar split.
 
+**Post-training with DPO.** Validation loss doesn't measure what we care about, whether a phrase follows its caption, so a trained `full` model is post-trained on that directly (`src/dpo.py`, `configs/dpo.yaml`, `notebooks/dpo_colab.ipynb`). Each round generates 8 phrases per Weimar training prompt, scores them with the caption features (share of the features the caption mentions that the phrase actually has, plus 0.5 × on-beat chord-tone rate), and trains on best-vs-worst pairs with the DPO loss against a frozen copy of the starting model. Held-out validation prompts are scored every 50 steps; W&B logs `eval/caption_match`, per-feature match rates, chord-tone rate, pitch-class entropy and Weimar validation loss (to catch drift and collapse).
+
+```
+python -m src.dpo --ckpt outputs/checkpoints/<full run>/best.pt
+```
+
 **Compute.** The full model is small enough for one cloud GPU (a Colab or class-provided T4 is fine). If we only have CPUs, use the small configuration in Model architecture and fewer augmented keys. Log every run (config, data version, validation loss) in one shared sheet or Weights & Biases project.
 
 ## Inference
