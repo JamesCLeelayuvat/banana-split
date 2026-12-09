@@ -202,4 +202,4 @@ Generated code was run and covered by tests before committing.
 
 **Gemini (Google)** is part of the data pipeline, not a coding assistant: `src/captions/caption_llm.py` uses it to write the training captions from measured feature words and 30 hand-written examples.
 
-**Transcripts** are in [`ai_logs/`](ai_logs/).
+**Transcripts** are in [`ai_logs/`](ai_logs/). Not a complete log of all conversations. 
