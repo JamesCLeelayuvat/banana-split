@@ -208,6 +208,15 @@ The headline result is a control test: change one word in the description and sh
 
 **Listening test.** 8–10 musicians from school, blind. Each hears pairs and rates 1–5 for fit to the chords and fit to the description; real phrases are mixed in. Render everything with the same soundfont so sound quality doesn't give it away.
 
+**Blind A/B test, original vs DPO** (`src/eval/blind_test.py`, last cells of `notebooks/dpo_colab.ipynb`):
+
+```
+python -m src.eval.blind_test prepare --before <orig>/best.pt --after <dpo>/best.pt --pairs 20
+python -m src.eval.blind_test score outputs/listening_test/<test> answers_*.csv
+```
+
+`prepare` samples both models on the same held-out test-split prompts (same seed, same backing), renders each pair as clips A and B in balanced random order, and writes `index.html` (the listening page), `sheet.csv`, `clips/` and `key.json` (which side is DPO; keep it from listeners). Listeners answer two questions per pair, which clip better matches the description and which sounds more musical, and download `answers_<name>.csv`. `score` reports how often DPO was preferred with an exact binomial p-value, broken down per listener and per caption feature, plus how often listeners agreed with the automatic reward.
+
 **Ablations** (only if time allows): BPE on solo tokens vs none; one shared cross-attention vs separate ones for chords and text; one caption per phrase vs three paraphrases; guidance scale 1 vs 2 vs 3.
 
 ## Two-week plan for two people

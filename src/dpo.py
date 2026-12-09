@@ -89,6 +89,19 @@ def reward(phrase: dict, target: dict, bins: dict, chord_tone_weight: float = 0.
 
 # ---------------------------------------------------------------- prompts and pairs
 
+def load_caption_data() -> tuple[dict, dict]:
+    """(captions, words): phrase_id -> its captions, and -> its feature words (features.jsonl)."""
+    with open(ROOT / "configs" / "data.yaml") as f:
+        paths = yaml.safe_load(f)["paths"]
+    captions = load_captions(ROOT / paths["captions"])
+    words = {}
+    with open(ROOT / paths["features"] / "features.jsonl", encoding="utf-8") as f:
+        for line in f:
+            row = json.loads(line)
+            words[row["phrase_id"]] = row["words"]
+    return captions, words
+
+
 def load_prompts(split: str, captions: dict, words: dict, features, n: int | None,
                  rng: random.Random) -> list[dict]:
     """Prompts {phrase_id, chords, caption, target} from a split's captioned phrases."""
@@ -248,14 +261,7 @@ def main():
         opt, lambda s: min(1.0, (s + 1) / max(1, cfg["warmup_steps"])))
 
     # ---- data: prompts, held-out prompts, Weimar val loss
-    with open(ROOT / "configs" / "data.yaml") as f:
-        data_cfg = yaml.safe_load(f)
-    captions = load_captions(ROOT / data_cfg["paths"]["captions"])
-    words = {}
-    with open(ROOT / data_cfg["paths"]["features"] / "features.jsonl", encoding="utf-8") as f:
-        for line in f:
-            row = json.loads(line)
-            words[row["phrase_id"]] = row["words"]
+    captions, words = load_caption_data()
     bins = load_bins()
     rng = random.Random(cfg["seed"])
     features = tuple(cfg["reward_features"])
