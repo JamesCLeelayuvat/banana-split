@@ -240,6 +240,70 @@ def add_backing(midi: Score, chords: list[str], tempo: float, count_in: int = 1,
     return score
 
 
+def chunk_score(notes: list[dict], chords: list[str], tempo: float, next_chord: str | None = None,
+                seed: int = 0, tail_beats: int = 2) -> Score:
+    """One section of a continuous performance (src.demo): the solo `notes` (model ticks from the
+    section's first beat) over bass, piano and drums for `chords` (one per beat), swung. No
+    count-in and no ending, so sections played back to back sound like one take. `next_chord`
+    (the first chord of the following section) lets the bass walk into it. A note may ring at
+    most `tail_beats` past the section; the player overlaps that tail with the next section."""
+    rng = random.Random(seed)
+    n_beats = len(chords)
+    bars = math.ceil(n_beats / BEATS)
+    parsed = [parse(c) for c in chords]
+    end = n_beats * TPQ
+    score = Score(TPQ)
+    score.time_signatures.append(TimeSignature(0, BEATS, 4))
+    score.tempos.append(Tempo(0, tempo))
+    solo = Track(name="Solo", program=66)               # tenor sax, as remi.phrase_to_score
+    for n in notes:
+        start = n["onset"] * STEP
+        dur = min(n["dur"] * STEP, end + tail_beats * TPQ - start)
+        if dur > 0:
+            solo.notes.append(Note(start, dur, n["pitch"], 100))
+    bass = Track(name="Bass", program=BASS_PROGRAM)
+    lookahead = parsed + [parse(next_chord) if next_chord else None]
+    bass.notes.extend(n for n in _bass(lookahead, rng) if n.time < end)
+    piano = Track(name="Piano", program=PIANO_PROGRAM)
+    piano.notes.extend(_piano(parsed, bars, rng))
+    drums = Track(name="Drums", program=0, is_drum=True)
+    drums.notes.extend(_drums(bars, 0))
+    score.tracks.extend([solo, bass, piano, drums])
+    return apply_swing(score, swing_for_tempo(tempo))
+
+
+def render_chunk(notes: list[dict], chords: list[str], tempo: float, soundfont: str | Path,
+                 wav_path: str | Path, **kwargs) -> Path:
+    """chunk_score -> WAV (plus the .mid next to it), trimmed to the section, its note tail and a
+    short release (FluidSynth pads the end with seconds of silence)."""
+    wav_path = Path(wav_path)
+    wav_path.parent.mkdir(parents=True, exist_ok=True)
+    mid_path = wav_path.with_suffix(".mid")
+    chunk_score(notes, chords, tempo, **kwargs).dump_midi(str(mid_path))
+    synthesize(mid_path, wav_path, soundfont)
+    tail_beats = kwargs.get("tail_beats", 2)
+    trim_wav(wav_path, (len(chords) + tail_beats) * 60 / tempo + 0.5)
+    return wav_path
+
+
+def trim_wav(path: str | Path, seconds: float, fade: float = 0.05) -> None:
+    """Cut a 16-bit WAV to `seconds`, fading out over the last `fade` seconds."""
+    import wave
+
+    import numpy as np
+
+    with wave.open(str(path)) as w:
+        params, sr, ch = w.getparams(), w.getframerate(), w.getnchannels()
+        keep = min(w.getnframes(), int(seconds * sr))
+        a = np.frombuffer(w.readframes(keep), dtype=np.int16).reshape(-1, ch).astype(np.float32)
+    n = min(len(a), int(fade * sr))
+    if n:
+        a[-n:] *= np.linspace(1.0, 0.0, n, dtype=np.float32)[:, None]
+    with wave.open(str(path), "wb") as w:
+        w.setparams(params)
+        w.writeframes(a.astype(np.int16).tobytes())
+
+
 # ---------------------------------------------------------------- FluidSynth
 
 def _fluidsynth_exe() -> str:

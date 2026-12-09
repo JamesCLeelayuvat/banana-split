@@ -42,7 +42,7 @@ The POP909 row is measured on pop melodies, so it is not comparable to the Weima
 
 **Reading the results.** Pre-training sped up learning (fine-tuning starts at 1.84 instead of 2.65) but moved the final loss by only 0.011. The 25-epoch schedule's learning rate reached zero and the loss flattened at 1.674, above the longer run. DPO's training loss only fell from 0.693 to about 0.65 and its preference margin stayed under 1 nat, so the policy barely moved from the reference; at this learning rate the run tests very little.
 
-Not done: the unconditioned and chords-only comparison models, and the control test (change one caption word, measure the feature) and diversity/copying metrics, which are stubs in `src/eval/`. The original plan is in [docs/design.md](docs/design.md).
+Not done: the unconditioned and chords-only comparison models. The evaluation scripts (control test, chord fit, diversity/copying, human-description test, model comparison) are in `src/eval/`; see [Evaluation](#evaluation) below. The original plan is in [docs/design.md](docs/design.md).
 
 ## Architecture
 
@@ -106,14 +106,18 @@ flowchart LR
 | `src/captions/caption_llm.py`, `examples.json` | Gemini Batch API captioning from feature words, with 30 hand-written example captions. |
 | `src/model/` | `text_encoder.py` (frozen encoder + projection), `chord_encoder.py`, `decoder.py` (embeddings, null memory, pre-LN decoder), `solo_model.py` (wires them, three conditioning modes). |
 | `src/train.py` | Training loop: AdamW, warmup + cosine, label smoothing, early stopping, W&B logging, `--init-from` for fine-tuning. |
-| `src/generate.py` | Batched sampling with a token grammar, nucleus sampling and classifier-free guidance; CLI writes MIDI. |
+| `src/generate.py` | Batched sampling with a token grammar, nucleus sampling and classifier-free guidance; optional "breath" rule (`--phrasing`) and continuation from given bars (`prefix=`); CLI writes MIDI. |
 | `src/dpo.py` | DPO post-training with the feature-based reward, held-out evaluation and W&B logging. |
-| `src/render.py` | MIDI → WAV with swing and a generated bass, piano and drums backing (FluidSynth). |
+| `src/render.py` | MIDI → WAV with swing and a generated bass, piano and drums backing (FluidSynth); 2-bar sections for the live demo. |
+| `src/feedback.py` | Human feedback: an A/B rating page (stars, hidden real solos, varied settings), DPO + imitation training on the ratings, and `stats`. |
+| `src/demo.py` | Live demo: an endless solo over looping changes, steered by text typed while it plays. |
 | `src/eval/blind_test.py` | Blind A/B listening test: builds clips and a listening page, scores answers with a binomial test. |
-| `src/eval/chord_fit.py`, `control_test.py`, `diversity.py` | Planned evaluation metrics (not implemented). |
+| `src/eval/control_test.py` | Guidance sweep, one-word caption swaps (with entanglement between features), and the jazz-idiom guardrail. |
+| `src/eval/chord_fit.py`, `diversity.py` | Chord fit (chord tones on strong beats and per beat, approach notes resolving, optional anticipations); pitch-class and rhythm entropy, and the longest note run copied from a training phrase. |
+| `src/eval/eval_sets.py`, `compare.py`, `human_test.py` | Generate over the test phrases' own chords; compare models (test loss, chord fit, diversity) next to the real phrases; the hand-written description test. |
 | `configs/` | Data settings, model sizes (`model_small`, `model_full`), training, pre-training, fine-tuning and DPO configs. |
 | `notebooks/pretrain_colab.ipynb`, `dpo_colab.ipynb` | Colab notebooks for POP909 pre-training + fine-tuning, and for DPO + the listening test. |
-| `tests/` | 155 pytest tests: tokenizer round-trips, chords, features, dataset, model shapes, generation grammar, rendering, DPO, listening test. |
+| `tests/` | 204 pytest tests: tokenizer round-trips, chords, features, dataset, model shapes, generation grammar, rendering, DPO, listening test, evaluation, feedback, demo. |
 | `docs/design.md` | The original design document (scope, data, captions, evaluation plan). |
 | `docs/figures/` | Results figures, the W&B export they're drawn from, and the script that draws them. |
 | `ai_logs/` | AI conversation transcripts (see the AI usage log). |
@@ -127,7 +131,7 @@ Tested on Windows 11 with Python 3.11 (local) and on Google Colab with a T4 GPU 
 ```
 conda env create -f environment.yml
 conda activate jazz-solo-gen
-pytest                          # 155 tests
+pytest                          # 204 tests
 wandb login                     # optional; or pass --no-wandb to training scripts
 ```
 
@@ -177,12 +181,41 @@ python -m src.generate --ckpt outputs/checkpoints/<run>/best.pt --chords "Dm7 G7
 python -m src.render outputs/samples/<file>.mid --chords "Dm7 G7 | Cmaj7 | Dm7 G7 | Cmaj7" --tempo 160
 ```
 
-**6. Evaluate.** Validation loss is logged per epoch during training. The DPO metrics are logged to W&B during the DPO run. Blind listening test:
+**6. Evaluate.** <a id="evaluation"></a>Every generated set is played over the chords of real test phrases, so models and real players face the same harmony.
+
+```
+# control: guidance sweep, one-word swaps, idiom guardrail (results.json, summary.md, figures)
+python -m src.eval.control_test --ckpt outputs/checkpoints/<full run>/best.pt
+# all models side by side with the real phrases: test loss, chord fit, diversity and copying
+python -m src.eval.compare --model full=<full>/best.pt --model chords=<chords>/best.pt \
+    --model none=<none>/best.pt --n 100
+# single metrics on any sets (a split name or a samples .json)
+python -m src.eval.chord_fit test outputs/eval/compare/full.json --anticipation 6
+python -m src.eval.diversity test outputs/eval/compare/full.json
+# hand-written descriptions (data/human_eval/descriptions.jsonl, format in its README)
+python -m src.eval.human_test --ckpt <full>/best.pt --k 4
+```
+
+Validation loss is logged per epoch during training. The DPO metrics are logged to W&B during the DPO run. Blind listening test:
 
 ```
 python -m src.eval.blind_test prepare --before <original>/best.pt --after <dpo>/best.pt --pairs 20
 # listeners open index.html from the unzipped folder and download answers_<name>.csv
 python -m src.eval.blind_test score outputs/listening_test/<test> answers_*.csv
+```
+
+Human feedback (rate in the browser, then train on the ratings; a new checkpoint folder each time):
+
+```
+python -m src.feedback rate --ckpt best.pt --vary      # A/B choices, stars, hidden real solos
+python -m src.feedback stats                           # side bias, real vs model, best settings
+python -m src.feedback train --ckpt best.pt            # -> outputs/checkpoints/feedback-<time>/
+```
+
+Live demo (an endless solo; type a description while it plays):
+
+```
+python -m src.demo --ckpt best.pt                      # opens http://127.0.0.1:8770
 ```
 
 Regenerate the README figures from the W&B export: `python docs/figures/make_figures.py`.
