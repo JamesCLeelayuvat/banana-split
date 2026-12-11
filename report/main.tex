@@ -1,0 +1,162 @@
+\documentclass[10pt,twocolumn]{article}
+
+\usepackage{amsmath}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{url}
+\usetikzlibrary{positioning, arrows.meta}
+
+% usage: \fixme[comments describing issue]{text to be fixed}
+\newcommand{\fixme}[2][]{\textcolor{red}{#2}}
+
+
+\pdfinfo{
+    /Title (Text-Controlled Jazz Solo Generation)
+    /Author (James Leelayuvat)
+}
+
+\title{Text-Controlled Jazz Solo Generation}
+\author{James Leelayuvat and Maxwell Sindel-Dempcy}
+
+\begin{document}
+
+\maketitle
+
+% ====================================================================== Introduction
+\section{Introduction}
+
+Most recent work on music generation targets audio, such as text-to-audio systems that turn a written prompt directly into sound. Symbolic generation, where the model writes notes, has received less attention, even though its output can be read, edited and measured note by note. This project combines symbolic generation, jazz and text. Jazz is a demanding test: an improvised line must fit chord changes that move every bar or two, draws on an idiomatic vocabulary of chromatic approaches and recurring licks, and is described by players in a rich shared language (``a sparse line down low''). Jazz solos are learnable from transcriptions~\cite{wu_jazz_2020, hakimi_bebopnet_2020}, melodies can be conditioned on chords~\cite{salem_chord_2025}, and text-to-MIDI exists for general music~\cite{bhandari_text2midi_2025}, but to our knowledge no system steers a jazz line with both the chords and a description of the line. We ask:
+
+\begin{quote}
+\emph{To what extent can natural-language descriptions control measurable musical properties of generated jazz phrases?}
+\end{quote}
+
+\noindent We test (1) whether captions affect the output at all, (2) whether a caption controls the specific property it names, and (3) whether the output stays in the jazz idiom. We contribute a captioned dataset of 13,834 jazz phrases, a Transformer conditioned on chords and text, and an evaluation that tests text control directly.
+
+% ====================================================================== Related Work
+\section{Related Work}
+
+\paragraph{The Jazz Transformer.} Wu and Yang~\cite{wu_jazz_2020} trained a Transformer-XL on the Weimar Jazz Database~\cite{pfleiderer_jazzomat_2017}, the corpus we use, and paired it with quantitative measures of pitch usage, rhythmic consistency, harmonic irregularity and repeated structure. The model learned recognizable elements of jazz vocabulary, but in a listening test its pieces were rated below real solos on overall quality, impression, richness and especially structure. It shows that the idiom can be learned from this corpus and offers a model for evaluating generated jazz with measurable properties. We build on both, and add a second input that the player controls: a description of the line.
+
+\paragraph{BebopNet.} Haviv Hakimi et al.~\cite{hakimi_bebopnet_2020} trained an LSTM language model on bebop saxophone solos, with each note carrying its pitch, duration, position in the bar and the current chord. They then personalized it: a listener rated generated solos, a model learned that listener's taste, and beam search steered generation toward it. That preference acts as a single learned dial. Our work replaces the one dial with several named controls (register, density, contour, rhythm, harmony) set through text.
+
+\paragraph{Text2midi.} Bhandari et al.~\cite{bhandari_text2midi_2025} generate symbolic music from captions, using a frozen pretrained FLAN-T5 encoder and a Transformer decoder trained on MidiCaps, a dataset of MIDI files whose captions were written by a language model from extracted features. We adopt both ideas, a frozen text encoder and captions written from measured features, and apply them to jazz. Text2midi's captions describe whole pieces through global attributes such as key, tempo, genre and instrumentation, whereas ours describe the melodic line itself. Our phrases are four bars long, so the long-term structure of complete pieces is outside our scope.
+
+\paragraph{Chord-conditioned melody and bass.} Salem et al.~\cite{salem_chord_2025} compared Transformer models that generate melody and bass with and without chord input, and found that chords brought the output's pitch content and chord-tone use closer to the target style. Chord conditioning is the foundation of our model, and chords alone serve as our baseline: removing the caption leaves a model conditioned only on chords.
+
+% ====================================================================== Methods
+\section{Methods}
+
+\paragraph{Data.} From the Weimar Jazz Database~\cite{pfleiderer_jazzomat_2017} we keep 427 solos in regular 4/4, quantize onsets to 12 ticks per beat (fitting sixteenths and triplets), and normalize chords to 12 roots $\times$ 9 qualities, one per beat. Solos are cut into four-bar phrases with a two-bar stride, giving 13,834 phrases, split 80/10/10 by solo so overlapping phrases never cross splits (11,358 / 1,365 / 1,111). Training phrases are transposed at random by $-5$ to $+6$ semitones, keeping their register description unchanged.
+
+\paragraph{Captions.} No jazz solos come with descriptions, so, as with the captions Text2midi was trained on~\cite{bhandari_text2midi_2025}, we generate them from measured features. For each phrase we measure five features: register (mean pitch), density (notes per beat), contour (pitch slope and arch), rhythm (share of sixteenth and triplet onsets) and harmony (share of notes outside the chord scale and whether they resolve by half step). Each is mapped to a word by training-set terciles (e.g.\ low / middle / high). A language model (Gemini) writes three captions per phrase from these words and the solo's metadata, guided by 30 hand-written examples, e.g.\ ``Rapid sixteenth-note runs down low, highly chromatic and sweeping upward before coming back down.''
+
+\paragraph{Model.} Phrases are REMI-style event tokens (bar, position, pitch, duration; 276 tokens). The model is an encoder-decoder Transformer with two encoders (Figure~\ref{fig:arch}). A frozen MiniLM sentence encoder reads the caption, a two-layer Transformer reads the chords, and their outputs form one memory with segment embeddings and a learned null slot. A four-layer pre-LayerNorm decoder cross-attends to this memory; each input token's embedding adds its position in the bar and the chord on its beat. The model has 6.1M trainable parameters.
+
+\begin{figure}[t]
+  \centering
+  \resizebox{\columnwidth}{!}{%
+  \begin{tikzpicture}[
+      font=\small, >=Stealth, node distance=5mm and 7mm,
+      box/.style={draw, rounded corners, align=center, minimum height=8mm, inner sep=3pt},
+      frozen/.style={box, fill=blue!8},
+      learned/.style={box, fill=orange!12}]
+    \node[box] (cap) {Caption};
+    \node[frozen, right=of cap] (te) {Text encoder\\ \scriptsize frozen MiniLM};
+    \node[box, below=of cap] (ch) {Chords};
+    \node[learned, right=of ch] (ce) {Chord encoder};
+    \node[learned, right=12mm of te, yshift=-6.5mm] (mem) {Memory\\ \scriptsize [null $|$ chords $|$ text]};
+    \node[box, below=8mm of ch] (tok) {Notes so far};
+    \node[learned, right=of tok] (emb) {Token + bar position\\ + current chord};
+    \node[learned, right=10mm of emb] (dec) {Decoder};
+    \node[box, right=of dec] (out) {Next note\\ token};
+    \draw[->] (cap) -- (te);
+    \draw[->] (ch) -- (ce);
+    \draw[->] (te) -| (mem);
+    \draw[->] (ce) -| (mem);
+    \draw[->] (tok) -- (emb);
+    \draw[->] (emb) -- (dec);
+    \draw[->] (mem) -- node[right, font=\scriptsize]{cross-attn} (dec);
+    \draw[->] (dec) -- (out);
+  \end{tikzpicture}}
+  \caption{Architecture. Blue: frozen; orange: trained.}
+  \label{fig:arch}
+\end{figure}
+
+\paragraph{Training and generation.} We train with cross-entropy (label smoothing 0.1), AdamW (learning rate $3\times10^{-4}$, warmup then cosine decay, batch 32) and early stopping on validation loss, on one Colab T4 GPU. Captions are dropped 15\% of the time, so the same network also learns an unconditional model. This enables classifier-free guidance at generation: logits are $\ell_{u} + w(\ell_{c} - \ell_{u})$, where $w = 0$ ignores the caption and we use $w = 2$ by default. Sampling uses temperature 0.9 and top-$p$ 0.9, with a grammar mask that keeps every phrase valid.
+
+\paragraph{Attempts to improve.} We tested four explanations for the validation-loss plateau. \emph{Data}: pre-training on about 20,000 phrases of POP909 pop melodies before fine-tuning. \emph{Optimization}: shortening the cosine schedule from 100 to 25 epochs, since early stopping ended runs before the learning rate decayed. Both fine-tuning runs use a peak learning rate of $10^{-4}$. \emph{Objective}: Direct Preference Optimization (DPO), which trains on pairs of the model's own samples, preferring the one whose measured features better match its caption ($\beta = 0.1$, learning rate $5\times10^{-6}$; two rounds, each sampling 8 phrases for 512 prompts and training two epochs on the resulting pairs). \emph{Taste}: training on a listener's choice rather than a computed reward. A rating page plays two phrases for the same prompt and the listener selects their proffered solo; one our of five pairs pits a real Weimar phrase against the model's, and the listener can star exceptional phrases. We retrain using the same DPO loss on the users choices ($\beta = 0.1$, learning rate $10^{-5}$, 4 epochs, best epoch chosen on 15\% of choices held out) plus the regular training loss on starred phrases (weight 0.5).
+
+\paragraph{Evaluation.} All tests use held-out test-split prompts and the same feature definitions the captions were written from. (1)~\emph{Do captions matter?} We sample 200 prompts at guidance 0, 1, 2 and 3 and measure \emph{caption match}, the share of features a caption mentions that the phrase has. Guidance 0 removes the caption, giving a chords-only baseline; we compare against it with a paired Wilcoxon test. (2)~\emph{Do captions control their feature?} In a fixed caption (``A medium swing tenor sax line \_\_\_'') we swap one phrase, such as ``played down low'' vs.\ ``played up high,'' for six contrasts over 40 chord progressions, and report Cohen's $d$ on the named feature and on all others. (3)~\emph{Does it stay jazz?} We compare chord-tone rate, notes per phrase and feature distributions with the real phrases at each guidance level, summarizing the latter as the Wasserstein distance over ten features, each divided by the real phrases' standard deviation. To see which inputs the model relies on, we also run an ablation on the validation phrases: we replace one input (another phrase's caption, an empty caption, another phrase's chords, or every chord moved up a semitone) and measure the rise in teacher-forced loss, with 95\% intervals from a bootstrap that resamples whole solos. Finally, a blind A/B listening test compares the original and DPO models on 20 prompt pairs. One of us rated 188 pairs of solos in a similar way, some of which varied one generation setting (guidance, temperature or a phrasing rule in an attempt to capture larger phrase structures) between the two phrases; we then rank each setting's values with a Bradley--Terry model.
+
+% ====================================================================== Results
+\section{Results}
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{jazz_figures/training.png}
+  \caption{Training curves from Weights \& Biases. (a)~Weimar validation loss per epoch (y axis zoomed; dots mark each run's best epoch, the saved checkpoint). (b)~Learning rate of the same runs. (c)~DPO preference margin per step over two rounds (R) of freshly sampled pairs, each trained for two epochs (E).}
+  \label{fig:training}
+\end{figure*}
+
+All three Weimar runs use the same model, data split and early stopping (patience 5); Figure~\ref{fig:training} shows their curves. Validation loss is measured without label smoothing, which is why it sits below the training loss.
+
+\paragraph{Baseline.} Trained from scratch, the model's validation loss falls quickly, from 2.65 after the first epoch to 1.74 by epoch 10, then slowly: it improves by only 0.02 over the ten epochs before its best, at epoch 31 (1.662, perplexity 5.27), before early stopping ends the run at epoch 36. Training loss keeps falling throughout (2.32 to 2.27 over the same ten epochs), so the model was still fitting its training phrases without improving on new ones. When the run stopped, the learning rate was still about three-quarters of its peak (Figure~\ref{fig:training}b): the cosine schedule, set for 100 epochs, had barely begun to decay.
+
+\paragraph{Pre-training.} Starting from the POP909 model changes the start of the curve far more than its end. After one epoch of fine-tuning, validation loss is 1.84, the value the scratch model needs four epochs to reach, and it reaches 1.70 at epoch 10 rather than 15. The advantage then shrinks steadily: 0.81 nats at epoch 1, 0.04 at epoch 10, 0.02 at epoch 20 and 0.01 at epoch 30. The best loss, 1.651 at epoch 34, beats the baseline by only 0.011 (perplexity 5.21 vs.\ 5.27). Pop melodies teach the model what it would otherwise learn early from jazz, such as the token grammar and basic chord-tone use, but not the jazz-specific detail that limits the final loss. The fine-tuning runs also used a lower peak learning rate ($10^{-4}$), so part of the small gain may come from the schedule rather than the data.
+
+\paragraph{Shorter schedule.} With the cosine schedule set to 25 epochs, the learning rate falls to half its peak by epoch 13 and to near zero by epoch 24. Until about epoch 10 the curve matches the 100-epoch run exactly; then, as the learning rate falls, it flattens and settles at 1.674. The 100-epoch run, still at a high learning rate, was at 1.661 at that point and still improving. Training loss flattened too (2.32, against 2.25 for the longer runs). Letting the learning rate decay did not reveal a lower minimum; it stopped learning early. The plateau is therefore not caused by a learning rate too high to settle. Progress late in training is slow but real, which points to the limited data rather than to the optimizer.
+
+\paragraph{DPO.} Each round sampled 8 phrases for each of 512 training prompts and kept the best and worst phrase per prompt (507 and 511 pairs). The preferred phrases scored 1.27 on average against 0.65 for the rejected ones, so the pairs carried a clear signal. The margin in Figure~\ref{fig:training}c rises in a sawtooth. On the first pass over round 1's pairs, the margin stays near zero (0.02 nats on average, with 60\% of pairs ranked correctly, close to chance). On the second pass over the same pairs, it jumps to 0.54 (94\% correct). Fresh pairs in round 2 drop it back to 0.24 (69\%), and their second pass lifts it to 0.81 (84\%). The model learns to rank pairs it has already seen far better than new ones, and it does so mostly by lowering the probability of rejected phrases ($-0.34$ and $-0.60$ nats) rather than raising that of preferred ones ($+0.20$ and $+0.21$). On 64 held-out prompts the reward wanders between 1.08 and 1.12 with no trend (1.106 before, 1.119 after), caption match goes from 0.859 to 0.854, and validation loss rises from 1.662 to 1.664. The ablation agrees: after DPO the model relies slightly more on its captions (shuffled captions cost 0.174 nats rather than 0.156), a real but small change. So does the listening test. Over 20 pairs, the one listener (the author) preferred the DPO phrase for caption fit 10 times and the original 8 times ($p = 0.81$), and judged musicality 8--8 ($p = 1.0$). These choices agreed with the automatic reward on only 50\% and 63\% of pairs.
+
+\paragraph{Listener feedback.} Over 188 choices the listener could make a distinction between real phrases from generated ones: in 31 real-versus-model pairs they chose the model's phrase 7 times (23\%, $p = 0.003$). Training on the choices overfit them to the model (97\% of training pairs ranked correctly) but did not generalize: on 28 held-out pairs the model ranked 16 correctly (57\%, $p = 0.57$), and held-out loss moved from 0.693 to 0.686. The model fit the starred phrases it trained on: their loss fell from 1.38 to 1.27 nats per token, though validation loss on Weimar was unchanged ($+0.0001$). Generation settings ((guidance, temperature and a phrasing rule) made almost no difference to the listeners choices of the better solo. across 59 guidance and 32 temperature comparisons, every value's Bradley--Terry strength lay between 0.83 and 1.27, averaging 1.
+
+% ====================================================================== Discussion
+\section{Discussion}
+
+The model we evaluate below is the from-scratch baseline, since no optimization changed it meaningfully.
+
+\begin{table*}[t]
+  \centering
+  \small
+  \begin{tabular}{c cccccc ccc}
+    \toprule
+    & \multicolumn{6}{c}{Caption match} & \multicolumn{3}{c}{Idiom} \\
+    \cmidrule(lr){2-7} \cmidrule(lr){8-10}
+    Guidance $w$ & Overall & Register & Density & Contour & Rhythm & Harmony & Chord tones & Notes & Distance (SD) \\
+    \midrule
+    0 (chords only) & 0.376 & 0.30 & 0.48 & 0.28 & 0.47 & 0.42 & 0.524 & 34.3 & 0.53 \\
+    1 & 0.758 & 0.92 & 0.73 & 0.64 & 0.88 & 0.60 & 0.533 & 31.9 & \textbf{0.33} \\
+    2 & 0.846 & 0.96 & 0.81 & 0.78 & 0.96 & 0.70 & 0.520 & 30.0 & 0.40 \\
+    3 & \textbf{0.869} & 0.97 & 0.82 & 0.81 & 0.96 & 0.77 & 0.504 & 28.8 & 0.57 \\
+    \midrule
+    Real phrases & -- & -- & -- & -- & -- & -- & 0.551 & 24.8 & 0 \\
+    \bottomrule
+  \end{tabular}
+  \caption{Guidance sweep on 200 test prompts $\times$ 4 samples. Caption match is the share of features named in the caption that the phrase has. Chord tones is the on-beat chord-tone rate; Notes is notes per four-bar phrase; Distance is the mean standardized Wasserstein distance from the real test phrases over ten features (lower is closer).}
+  \label{tab:sweep}
+\end{table*}
+
+\paragraph{Captions affect the output.} Without the caption ($w=0$), a phrase has 38\% of the features its caption names, close to the one in three expected by chance from tercile labels (Table~\ref{tab:sweep}). A guidance of 1 doubles this to 76\% (paired Wilcoxon $p = 3\times10^{-33}$), and $w=2$ and $3$ reach 85\% and 87\%, so most of the gain comes from the first unit of guidance. Every dimension improves. Register and rhythm are met in 96\% of phrases at $w = 2$; harmony is the hardest, at 70\%.
+
+The ablation shows that the model reads both inputs, for different purposes. Replacing each validation phrase's caption with another phrase's raises the loss by 0.156 nats per token (95\% CI 0.146--0.166), on pitch, position and duration tokens alike. An empty caption raises it by only 0.053: a wrong description misleads the model three times more than a missing one, so it follows the text rather than treating it as noise. Corrupting the chords affects almost nothing but pitch: shuffling them raises the loss on pitch tokens by 0.22 and moving them up a semitone by 0.42, while position and duration tokens change by less than 0.003. The chords decide which notes are played; the caption also shapes when and how fast. Swapping only the instrument named in the caption (e.g.\ tenor to trumpet) changes the loss by just 0.006: the model takes register from register words, not from the instrument.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{jazz_figures/control.png}
+  \caption{Changing one phrase of a fixed caption (40 test chord progressions, 200 samples per caption, $w=2$). Each cell is Cohen's $d$ on one measured feature; the diagonal is the feature the changed words name.}
+  \label{fig:control}
+\end{figure}
+
+\paragraph{Captions control the feature they name.} Each of the six one-phrase swaps moves its named feature with a large effect, from $d = 1.51$ for harmony to $d = 9.64$ for register (Figure~\ref{fig:control}; all $p < 10^{-38}$). ``Down low'' versus ``up high'' moves the mean pitch from MIDI 55 to 74 (about G3 to D5), with every high sample in the top register tercile; ``sparse'' versus ``dense'' moves from 1.0 to 2.7 notes per beat. Two controls reach their target only half the time. ``Ascending'' flips the pitch slope from $-3.0$ to $+1.1$, but only 54\% of those phrases are ascending by the caption's own threshold. ``Outside'' raises the share of notes outside the chord scale from 5\% to 19\%, with 52\% of phrases in the top tercile. Off-target effects are smaller (at most $|d| = 1.39$) and mostly musical: triplets put more notes in a beat ($d = 1.39$ on density), denser lines use more triplets and sixteenths ($1.06$, $0.72$), and ascending lines are also denser and higher ($0.97$, $0.72$). These words are therefore not independent dials. The entanglement likely comes from the training phrases, in which these features occur together.
+
+\paragraph{The output stays near the idiom, up to a point.} Moderate guidance brings generated phrases closer to real ones than the chords-only model: the mean standardized distance falls from 0.53 at $w=0$ to 0.33 at $w=1$ and 0.40 at $w=2$ (Table~\ref{tab:sweep}). A caption helps the model choose a consistent, realistic style rather than averaging over all of them. At $w=3$ the distance rises above the baseline (0.57), the on-beat chord-tone rate falls to 0.504 against 0.551 for real phrases, and 0.4\% of samples become unusable. The last two points of caption match thus cost harmonic fit, and $w = 2$ is a reasonable compromise. some flaws flaws persist at every setting: Real phrases in jazz solos are broken into groups of notes separated by rests: in the Wiemar dataset, the longest run without an eighth rest has a median of 14 notes, compared to 17 for model output. A rule applied during sampling lowers the probability of starting a note without a rest once a run passes 10 notes, without forbidding any token. At strength 1 it gives 24.5 notes per phrase, a median longest run of 13 and 3.0 groups per phrase, against 25.0, 14 and 2.9 for real phrases (80 samples over 40 test prompts), and the on-beat chord-tone rate is unchanged (0.47 against 0.50 without the rule, within noise).
+
+\paragraph{Why the optimizations did not transfer.} Text control was already strong before any optimization: the baseline met 86\% of caption features at $w=2$ when DPO began, leaving little for a caption-match reward to add, while the weak points that remain (contour, harmony, density relative to real phrases) are ones the reward measured only coarsely. The listener's low agreement with the reward suggests that optimizing it harder would not necessarily make the music better. Training on human choices instead of a computed reward also did not fix this problem: one listener's pairwise choices on near-identical samples carried no usable signal that could transfer to new pairs, whereas simply imitating the phrases they starred did.
+
+\bibliographystyle{plain}
+\bibliography{references}
+
+\end{document}
