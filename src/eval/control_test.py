@@ -24,7 +24,7 @@ Usage:
     python -m src.eval.control_test --ckpt outputs/checkpoints/<full run>/best.pt
     python -m src.eval.control_test --ckpt ... --quick          # tiny run to check it works
 Writes <out>/results.json, <out>/summary.md (tables) and three figures, sweep.png,
-tradeoff.png and control.png. Default out: outputs/control_test/<checkpoint run name>.
+tradeoff.png and control.png (redraw in another format: --figures DIR svg). Default out: outputs/control_test/<checkpoint run name>.
 """
 from __future__ import annotations
 
@@ -272,7 +272,7 @@ SERIES = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac"]   # categorical
 INK, INK2, GRID = "#191919", "#666666", "#e6e6e6"
 
 
-def figures(res: dict, out: Path) -> None:
+def figures(res: dict, out: Path, fmt: str = "png") -> None:
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -311,7 +311,7 @@ def figures(res: dict, out: Path) -> None:
     ax.set_title("Caption match by guidance strength")
     ax.legend(loc="lower right", fontsize=8, ncol=2)
     fig.tight_layout()
-    fig.savefig(out / "sweep.png")
+    fig.savefig(out / f"sweep.{fmt}")
     plt.close(fig)
 
     # Q3: control vs idiom trade-off
@@ -328,7 +328,7 @@ def figures(res: dict, out: Path) -> None:
     ax.set_ylabel("On-beat chord-tone rate")
     ax.set_title("Does stronger text control cost harmonic fit?")
     fig.tight_layout()
-    fig.savefig(out / "tradeoff.png")
+    fig.savefig(out / f"tradeoff.{fmt}")
     plt.close(fig)
 
     # Q2: effect-size matrix
@@ -353,7 +353,7 @@ def figures(res: dict, out: Path) -> None:
     ax.set_title("Effect of swapping one caption phrase (Cohen's d)\n"
                  "bold = the feature the caption names; colour saturates at |d| = 3", fontsize=10)
     fig.tight_layout()
-    fig.savefig(out / "control.png")
+    fig.savefig(out / f"control.{fmt}")
     plt.close(fig)
 
 
@@ -361,9 +361,10 @@ def figures(res: dict, out: Path) -> None:
 
 def main():
     import sys
-    if len(sys.argv) == 3 and sys.argv[1] == "--figures":   # redraw from a results.json folder
+    if len(sys.argv) in (3, 4) and sys.argv[1] == "--figures":   # redraw: --figures DIR [png|svg|pdf]
         out = Path(sys.argv[2])
-        figures(json.loads((out / "results.json").read_text(encoding="utf-8")), out)
+        figures(json.loads((out / "results.json").read_text(encoding="utf-8")), out,
+                sys.argv[3] if len(sys.argv) == 4 else "png")
         return
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--ckpt", required=True, help="a conditioning='full' checkpoint")
