@@ -29,10 +29,7 @@ WEIMAR_DB = Path(__file__).resolve().parents[1] / "data" / "raw" / "wjazzd.db"
 
 @pytest.mark.skipif(not WEIMAR_DB.exists(), reason="needs data/raw/wjazzd.db")
 def test_parse_every_symbol_in_data():
-    """Every chord symbol in Weimar must parse to one of the 9 qualities (or NC).
-
-    TODO: add Filosax symbols once load_filosax exists.
-    """
+    """Every chord symbol in Weimar must parse to one of the 9 qualities (or NC)."""
     from src.data.chords import parse
 
     con = sqlite3.connect(WEIMAR_DB)

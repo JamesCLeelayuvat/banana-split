@@ -471,7 +471,7 @@ def resolve_ckpt(ckpt: str, root: Path = ROOT) -> str:
                   key=lambda f: f.stat().st_mtime)
     if not runs:
         raise SystemExit("--ckpt latest: no feedback runs in outputs/checkpoints/ yet")
-    found = str(runs[-1].relative_to(root))
+    found = runs[-1].relative_to(root).as_posix()
     print(f"--ckpt latest -> {found}")
     return found
 
@@ -720,7 +720,7 @@ def cmd_train(args) -> None:
 
 # ---------------------------------------------------------------- W&B
 
-WANDB_ENTITY = "jmsleelayuvat-occidental-college"   # the team project the other runs are in
+WANDB_ENTITY = None   # None = your W&B default; or pass --wandb-entity
 
 
 def make_logger(run_name: str, settings: dict, base: dict, enabled: bool = True):

@@ -1,0 +1,641 @@
+[
+ {
+  "id": "sparse_low",
+  "text": "A medium swing tenor sax line, sparse and played down low.",
+  "chords": [
+   "Dm7",
+   "Dm7",
+   "Dm7",
+   "Dm7",
+   "G7",
+   "G7",
+   "G7",
+   "G7",
+   "Cmaj7",
+   "Cmaj7",
+   "Cmaj7",
+   "Cmaj7",
+   "Cmaj7",
+   "Cmaj7",
+   "Cmaj7",
+   "Cmaj7"
+  ],
+  "notes": [
+   {
+    "pitch": 64,
+    "onset": 12,
+    "dur": 5
+   },
+   {
+    "pitch": 62,
+    "onset": 24,
+    "dur": 14
+   },
+   {
+    "pitch": 60,
+    "onset": 42,
+    "dur": 3
+   },
+   {
+    "pitch": 59,
+    "onset": 48,
+    "dur": 6
+   },
+   {
+    "pitch": 55,
+    "onset": 56,
+    "dur": 3
+   },
+   {
+    "pitch": 54,
+    "onset": 60,
+    "dur": 6
+   },
+   {
+    "pitch": 53,
+    "onset": 68,
+    "dur": 5
+   },
+   {
+    "pitch": 55,
+    "onset": 72,
+    "dur": 6
+   },
+   {
+    "pitch": 53,
+    "onset": 78,
+    "dur": 16
+   },
+   {
+    "pitch": 52,
+    "onset": 96,
+    "dur": 6
+   },
+   {
+    "pitch": 55,
+    "onset": 108,
+    "dur": 7
+   },
+   {
+    "pitch": 60,
+    "onset": 116,
+    "dur": 3
+   },
+   {
+    "pitch": 64,
+    "onset": 120,
+    "dur": 7
+   },
+   {
+    "pitch": 55,
+    "onset": 128,
+    "dur": 16
+   },
+   {
+    "pitch": 55,
+    "onset": 144,
+    "dur": 8
+   },
+   {
+    "pitch": 60,
+    "onset": 152,
+    "dur": 16
+   },
+   {
+    "pitch": 55,
+    "onset": 168,
+    "dur": 7
+   },
+   {
+    "pitch": 57,
+    "onset": 176,
+    "dur": 3
+   },
+   {
+    "pitch": 55,
+    "onset": 180,
+    "dur": 6
+   }
+  ],
+  "seed": 0,
+  "guidance": 2.0
+ },
+ {
+  "id": "dense_high",
+  "text": "A medium swing tenor sax line, dense and played up high.",
+  "chords": [
+   "Dm7",
+   "Dm7",
+   "Dm7",
+   "Dm7",
+   "G7",
+   "G7",
+   "G7",
+   "G7",
+   "Cmaj7",
+   "Cmaj7",
+   "Cmaj7",
+   "Cmaj7",
+   "Cmaj7",
+   "Cmaj7",
+   "Cmaj7",
+   "Cmaj7"
+  ],
+  "notes": [
+   {
+    "pitch": 71,
+    "onset": 0,
+    "dur": 1
+   },
+   {
+    "pitch": 72,
+    "onset": 3,
+    "dur": 7
+   },
+   {
+    "pitch": 69,
+    "onset": 12,
+    "dur": 6
+   },
+   {
+    "pitch": 72,
+    "onset": 18,
+    "dur": 5
+   },
+   {
+    "pitch": 69,
+    "onset": 24,
+    "dur": 8
+   },
+   {
+    "pitch": 72,
+    "onset": 32,
+    "dur": 3
+   },
+   {
+    "pitch": 69,
+    "onset": 36,
+    "dur": 6
+   },
+   {
+    "pitch": 72,
+    "onset": 42,
+    "dur": 4
+   },
+   {
+    "pitch": 69,
+    "onset": 48,
+    "dur": 8
+   },
+   {
+    "pitch": 72,
+    "onset": 56,
+    "dur": 4
+   },
+   {
+    "pitch": 74,
+    "onset": 60,
+    "dur": 7
+   },
+   {
+    "pitch": 72,
+    "onset": 68,
+    "dur": 4
+   },
+   {
+    "pitch": 74,
+    "onset": 72,
+    "dur": 6
+   },
+   {
+    "pitch": 72,
+    "onset": 78,
+    "dur": 3
+   },
+   {
+    "pitch": 69,
+    "onset": 84,
+    "dur": 7
+   },
+   {
+    "pitch": 67,
+    "onset": 92,
+    "dur": 4
+   },
+   {
+    "pitch": 69,
+    "onset": 96,
+    "dur": 6
+   },
+   {
+    "pitch": 72,
+    "onset": 102,
+    "dur": 4
+   },
+   {
+    "pitch": 74,
+    "onset": 108,
+    "dur": 6
+   },
+   {
+    "pitch": 72,
+    "onset": 114,
+    "dur": 5
+   },
+   {
+    "pitch": 74,
+    "onset": 120,
+    "dur": 8
+   },
+   {
+    "pitch": 72,
+    "onset": 128,
+    "dur": 4
+   },
+   {
+    "pitch": 69,
+    "onset": 132,
+    "dur": 6
+   },
+   {
+    "pitch": 72,
+    "onset": 138,
+    "dur": 4
+   },
+   {
+    "pitch": 74,
+    "onset": 144,
+    "dur": 5
+   },
+   {
+    "pitch": 72,
+    "onset": 150,
+    "dur": 5
+   },
+   {
+    "pitch": 72,
+    "onset": 156,
+    "dur": 5
+   },
+   {
+    "pitch": 74,
+    "onset": 162,
+    "dur": 5
+   },
+   {
+    "pitch": 72,
+    "onset": 168,
+    "dur": 5
+   },
+   {
+    "pitch": 74,
+    "onset": 174,
+    "dur": 4
+   },
+   {
+    "pitch": 72,
+    "onset": 180,
+    "dur": 7
+   },
+   {
+    "pitch": 74,
+    "onset": 188,
+    "dur": 4
+   }
+  ],
+  "seed": 0,
+  "guidance": 2.0
+ },
+ {
+  "id": "descending",
+  "text": "A medium swing tenor sax line that descends.",
+  "chords": [
+   "Dm7",
+   "Dm7",
+   "Dm7",
+   "Dm7",
+   "G7",
+   "G7",
+   "G7",
+   "G7",
+   "Cmaj7",
+   "Cmaj7",
+   "Cmaj7",
+   "Cmaj7",
+   "Cmaj7",
+   "Cmaj7",
+   "Cmaj7",
+   "Cmaj7"
+  ],
+  "notes": [
+   {
+    "pitch": 64,
+    "onset": 3,
+    "dur": 2
+   },
+   {
+    "pitch": 65,
+    "onset": 6,
+    "dur": 1
+   },
+   {
+    "pitch": 67,
+    "onset": 9,
+    "dur": 5
+   },
+   {
+    "pitch": 69,
+    "onset": 12,
+    "dur": 5
+   },
+   {
+    "pitch": 72,
+    "onset": 18,
+    "dur": 5
+   },
+   {
+    "pitch": 69,
+    "onset": 24,
+    "dur": 11
+   },
+   {
+    "pitch": 67,
+    "onset": 36,
+    "dur": 4
+   },
+   {
+    "pitch": 69,
+    "onset": 48,
+    "dur": 6
+   },
+   {
+    "pitch": 67,
+    "onset": 54,
+    "dur": 5
+   },
+   {
+    "pitch": 65,
+    "onset": 60,
+    "dur": 6
+   },
+   {
+    "pitch": 64,
+    "onset": 68,
+    "dur": 4
+   },
+   {
+    "pitch": 62,
+    "onset": 72,
+    "dur": 7
+   },
+   {
+    "pitch": 60,
+    "onset": 78,
+    "dur": 5
+   },
+   {
+    "pitch": 59,
+    "onset": 84,
+    "dur": 7
+   },
+   {
+    "pitch": 55,
+    "onset": 92,
+    "dur": 3
+   },
+   {
+    "pitch": 60,
+    "onset": 96,
+    "dur": 9
+   },
+   {
+    "pitch": 64,
+    "onset": 104,
+    "dur": 15
+   },
+   {
+    "pitch": 67,
+    "onset": 120,
+    "dur": 8
+   },
+   {
+    "pitch": 64,
+    "onset": 132,
+    "dur": 6
+   },
+   {
+    "pitch": 67,
+    "onset": 140,
+    "dur": 15
+   },
+   {
+    "pitch": 64,
+    "onset": 156,
+    "dur": 7
+   },
+   {
+    "pitch": 62,
+    "onset": 164,
+    "dur": 3
+   },
+   {
+    "pitch": 60,
+    "onset": 168,
+    "dur": 8
+   },
+   {
+    "pitch": 57,
+    "onset": 176,
+    "dur": 4
+   },
+   {
+    "pitch": 55,
+    "onset": 180,
+    "dur": 8
+   },
+   {
+    "pitch": 52,
+    "onset": 188,
+    "dur": 4
+   }
+  ],
+  "seed": 0,
+  "guidance": 2.0
+ },
+ {
+  "id": "triplets",
+  "text": "A medium swing tenor sax line with lots of triplets.",
+  "chords": [
+   "Dm7",
+   "Dm7",
+   "Dm7",
+   "Dm7",
+   "G7",
+   "G7",
+   "G7",
+   "G7",
+   "Cmaj7",
+   "Cmaj7",
+   "Cmaj7",
+   "Cmaj7",
+   "Cmaj7",
+   "Cmaj7",
+   "Cmaj7",
+   "Cmaj7"
+  ],
+  "notes": [
+   {
+    "pitch": 57,
+    "onset": 28,
+    "dur": 5
+   },
+   {
+    "pitch": 60,
+    "onset": 32,
+    "dur": 5
+   },
+   {
+    "pitch": 64,
+    "onset": 40,
+    "dur": 4
+   },
+   {
+    "pitch": 67,
+    "onset": 44,
+    "dur": 4
+   },
+   {
+    "pitch": 67,
+    "onset": 48,
+    "dur": 4
+   },
+   {
+    "pitch": 63,
+    "onset": 52,
+    "dur": 4
+   },
+   {
+    "pitch": 62,
+    "onset": 56,
+    "dur": 5
+   },
+   {
+    "pitch": 59,
+    "onset": 60,
+    "dur": 4
+   },
+   {
+    "pitch": 55,
+    "onset": 64,
+    "dur": 3
+   },
+   {
+    "pitch": 56,
+    "onset": 68,
+    "dur": 3
+   },
+   {
+    "pitch": 59,
+    "onset": 72,
+    "dur": 12
+   },
+   {
+    "pitch": 59,
+    "onset": 100,
+    "dur": 4
+   },
+   {
+    "pitch": 60,
+    "onset": 104,
+    "dur": 3
+   },
+   {
+    "pitch": 59,
+    "onset": 108,
+    "dur": 4
+   },
+   {
+    "pitch": 60,
+    "onset": 112,
+    "dur": 4
+   },
+   {
+    "pitch": 62,
+    "onset": 116,
+    "dur": 3
+   },
+   {
+    "pitch": 63,
+    "onset": 120,
+    "dur": 4
+   },
+   {
+    "pitch": 64,
+    "onset": 124,
+    "dur": 3
+   },
+   {
+    "pitch": 67,
+    "onset": 128,
+    "dur": 4
+   },
+   {
+    "pitch": 64,
+    "onset": 132,
+    "dur": 6
+   },
+   {
+    "pitch": 67,
+    "onset": 138,
+    "dur": 4
+   },
+   {
+    "pitch": 71,
+    "onset": 144,
+    "dur": 3
+   },
+   {
+    "pitch": 72,
+    "onset": 150,
+    "dur": 7
+   },
+   {
+    "pitch": 67,
+    "onset": 156,
+    "dur": 3
+   },
+   {
+    "pitch": 64,
+    "onset": 160,
+    "dur": 4
+   },
+   {
+    "pitch": 60,
+    "onset": 164,
+    "dur": 5
+   },
+   {
+    "pitch": 60,
+    "onset": 172,
+    "dur": 4
+   },
+   {
+    "pitch": 59,
+    "onset": 176,
+    "dur": 4
+   },
+   {
+    "pitch": 60,
+    "onset": 180,
+    "dur": 5
+   },
+   {
+    "pitch": 64,
+    "onset": 186,
+    "dur": 4
+   }
+  ],
+  "seed": 0,
+  "guidance": 2.0
+ }
+]
