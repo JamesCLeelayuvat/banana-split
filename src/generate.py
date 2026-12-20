@@ -12,6 +12,7 @@ cache: phrases are ~150 tokens, so this is fast enough) and picks the next token
    uncond + guidance * (cond - uncond). Training's caption dropout is what makes the empty
    caption a valid unconditional model.
 2. The grammar mask (Grammar) removes every token that would make the sequence invalid.
+   With phrasing > 0, Phrasing adds a "breath" bias first (see that class).
 3. Nucleus sampling: divide by temperature, keep the smallest set of tokens whose probability
    adds up to top_p, sample from it. temperature=0 means greedy.
 
@@ -163,6 +164,73 @@ def allowed_mask(prev_tokens: list[int], bars: int, max_len: int,
     return g.allowed()
 
 
+def continuation_prefix(notes: list[dict], bars: int) -> list[int]:
+    """Tokens for `bars` bars of already-played notes (ticks from their first bar), to pass as
+    sample_batch(prefix=...): the model then continues the line from them. A sliding window: keep
+    the last 2 bars, generate a 4-bar phrase, play its new bars 3-4."""
+    return remi.encode({"notes": notes, "bars": bars})[:-1]     # drop EOS
+
+
+# ---------------------------------------------------------------- phrasing
+
+class Phrasing:
+    """Decode-time "breath" rule for one sequence: an additive logit bias, no training.
+
+    Real Weimar phrases break into groups of notes separated by rests: the longest run with no
+    rest of an eighth note or more has a median of 14 notes. The model's runs are longer (median
+    23), which is part of why its lines sound like they never breathe. Once the current run
+    reaches RUN_START notes, every Position that would start the next note less than GAP ticks
+    after the last note ends gets -STEP per note over the threshold (at most -CAP), times the
+    strength passed to sample_batch(phrasing=...). The mass moves to later Positions (a rest)
+    and to the Bar token. Nothing is forbidden, so the grammar and captions still decide.
+
+    strength 1: at a 15-note run an immediate next note is ~20x less likely (bias -3).
+    """
+
+    GAP = remi.TICKS_PER_BEAT // 2       # an eighth rest ends a run
+    RUN_START, STEP, CAP = 10, 0.5, 3.0
+    BAR_TICKS = remi.TICKS_PER_BEAT * remi.BEATS_PER_BAR
+
+    def __init__(self):
+        V = _vocab()
+        self.bars_seen, self.pos, self.last = 0, 0, None
+        self.prev_end, self.run, self.onset = None, 0, None
+        if not hasattr(Phrasing, "_dur_ticks"):
+            Phrasing._dur_ticks = {}
+            for name, i in remi.vocab().items():
+                if name.startswith("Duration_"):
+                    beats, ticks, res = (int(x) for x in name.split("_")[1].split("."))
+                    Phrasing._dur_ticks[i] = beats * res + ticks
+            Phrasing._pos_ids = torch.tensor(sorted(V.position.values()))
+            Phrasing._pos_ticks = torch.tensor([V.pos_of[int(i)] for i in Phrasing._pos_ids])
+
+    def step(self, token: int) -> None:
+        V = _vocab()
+        kind = V.kind[token]
+        if kind == "Bar":
+            self.bars_seen += 1
+        elif kind == "Position":
+            onset = (self.bars_seen - 1) * self.BAR_TICKS + V.pos_of[token]
+            if self.prev_end is not None and onset - self.prev_end >= self.GAP:
+                self.run = 0
+            self.onset = onset
+        elif kind == "Duration":
+            self.prev_end = self.onset + self._dur_ticks[token]
+            self.run += 1
+        self.last = kind
+
+    def bias(self) -> torch.Tensor | None:
+        """Bias [vocab] for the next token, or None when the rule doesn't apply."""
+        over = self.run - self.RUN_START + 1
+        if self.last not in ("Bar", "Duration") or over <= 0 or self.prev_end is None:
+            return None
+        onsets = (self.bars_seen - 1) * self.BAR_TICKS + self._pos_ticks
+        too_soon = onsets - self.prev_end < self.GAP
+        b = torch.zeros(_vocab().size)
+        b[self._pos_ids[too_soon]] = -min(self.STEP * over, self.CAP)
+        return b
+
+
 # ---------------------------------------------------------------- sampling
 
 def nucleus(logits: torch.Tensor, temperature: float = 0.9, top_p: float = 0.9,
@@ -182,7 +250,8 @@ def nucleus(logits: torch.Tensor, temperature: float = 0.9, top_p: float = 0.9,
 @torch.no_grad()
 def sample(model: SoloModel, chords: list[str], text: str = "", bars: int | None = None,
            n: int = 1, temperature: float = 0.9, top_p: float = 0.9, guidance: float = 2.0,
-           seed: int | None = None, pitch_range: tuple[int, int] | None = None) -> list[dict]:
+           seed: int | None = None, pitch_range: tuple[int, int] | None = None,
+           phrasing: float = 0.0) -> list[dict]:
     """Generate n phrases over `chords` (one symbol per beat, bars * 4 of them).
 
     Returns phrase dicts {"notes", "bars", "chords", "text", "tokens"}, notes in ticks as in
@@ -191,15 +260,23 @@ def sample(model: SoloModel, chords: list[str], text: str = "", bars: int | None
     if bars is not None and len(chords) != bars * remi.BEATS_PER_BAR:
         raise ValueError(f"{len(chords)} chords for {bars} bars: need one per beat")
     return sample_batch(model, [(chords, text)], n=n, temperature=temperature, top_p=top_p,
-                        guidance=guidance, seed=seed, pitch_range=pitch_range)[0]
+                        guidance=guidance, seed=seed, pitch_range=pitch_range,
+                        phrasing=phrasing)[0]
 
 
 @torch.no_grad()
 def sample_batch(model: SoloModel, jobs: list[tuple[list[str], str]], n: int = 1,
                  temperature: float = 0.9, top_p: float = 0.9, guidance: float = 2.0,
-                 seed: int | None = None, pitch_range: tuple[int, int] | None = None
-                 ) -> list[list[dict]]:
+                 seed: int | None = None, pitch_range: tuple[int, int] | None = None,
+                 phrasing: float = 0.0, prefix: list[int] | None = None) -> list[list[dict]]:
     """n phrases for each (chords, text) job, all sampled together in one batch.
+
+    prefix: tokens every row starts from (BOS first, no EOS), e.g. the opening bars of a phrase
+    to continue (see continuation_prefix). It must follow the grammar; sampling picks up after
+    it, and the returned tokens and notes include it.
+
+    phrasing > 0 turns on the Phrasing breath rule with that strength (0 = off, the model as
+    trained).
 
     Returns one list of n phrase dicts per job, as sample() does. Each step runs one forward
     pass over every row (plus an unconditioned copy of each row when guidance is on).
@@ -230,22 +307,36 @@ def sample_batch(model: SoloModel, jobs: list[tuple[list[str], str]], n: int = 1
     ids = torch.full((rows, max_len), V.pad, dtype=torch.long, device=device)
     bar_pos = torch.zeros((rows, max_len), dtype=torch.long, device=device)
     beat = torch.zeros((rows, max_len), dtype=torch.long, device=device)
-    ids[:, 0] = V.bos
-    for g in grammars:
-        g.step(V.bos)
-    t = 1                                   # tokens so far in every row
+    phrasers = [Phrasing() for _ in grammars] if phrasing > 0 else []
+    start = list(prefix) if prefix else [V.bos]
+    if start[0] != V.bos or len(start) >= max_len:
+        raise ValueError("prefix must start with BOS and fit in max_len")
+    for k, tok in enumerate(start):
+        for g in grammars:
+            g.step(tok)                     # raises if the prefix breaks the grammar
+        for ph in phrasers:
+            ph.step(tok)
+        pos, bt = grammars[0].context()
+        ids[:, k], bar_pos[:, k], beat[:, k] = tok, pos, bt
+    t = len(start)                          # tokens so far in every row
     while not all(g.done for g in grammars) and t < max_len:
         logits = model({**static, "ids": ids[:, :t], "bar_pos": bar_pos[:, :t],
                         "beat": beat[:, :t]}, memory=memory)[:, -1].float()
         if guided:
             cond, uncond = logits[:R], logits[R:]
             logits = uncond + guidance * (cond - uncond)
+        for r, ph in enumerate(phrasers):
+            b = ph.bias()
+            if b is not None:
+                logits[r] += phrasing * b.to(device)
         mask = torch.stack([g.allowed() for g in grammars]).to(device)
         nxt = nucleus(logits.masked_fill(~mask, float("-inf")), temperature, top_p, generator)
         ctx = []
-        for g, tok in zip(grammars, nxt.tolist()):
+        for r, (g, tok) in enumerate(zip(grammars, nxt.tolist())):
             g.step(tok)
             ctx.append(g.context())
+            if phrasers:
+                phrasers[r].step(tok)
         ctx = torch.tensor(ctx, device=device)
         reps = 2 if guided else 1
         ids[:, t] = nxt.repeat(reps)
@@ -288,6 +379,8 @@ def main():
     ap.add_argument("--temperature", type=float, default=0.9)
     ap.add_argument("--top-p", type=float, default=0.9)
     ap.add_argument("--guidance", type=float, default=2.0)
+    ap.add_argument("--phrasing", type=float, default=0.0,
+                    help="breath rule strength (0 = off; 1 = moderate; see Phrasing)")
     ap.add_argument("--seed", type=int)
     ap.add_argument("--out", default="outputs/samples")
     args = ap.parse_args()
@@ -304,7 +397,8 @@ def main():
     if args.text and model.conditioning != "full":
         print(f"note: this is a '{model.conditioning}' model; --text is ignored")
     phrases = sample(model, chords, args.text, n=args.n, temperature=args.temperature,
-                     top_p=args.top_p, guidance=args.guidance, seed=args.seed)
+                     top_p=args.top_p, guidance=args.guidance, seed=args.seed,
+                     phrasing=args.phrasing)
 
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)

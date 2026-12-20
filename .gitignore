@@ -3,6 +3,7 @@ data/**
 !data/**/
 !data/**/.gitkeep
 !data/human_eval/README.md
+!data/human_eval/descriptions.jsonl
 
 # Outputs
 outputs/**

@@ -165,3 +165,92 @@ def test_load_model_roundtrip(tmp_path):
     assert loaded.conditioning == "chords"
     a = sample(model, CHORDS, n=1, seed=0)[0]["tokens"]
     assert sample(loaded, CHORDS, n=1, seed=0)[0]["tokens"] == a
+
+
+# ---------------------------------------------------------------- phrasing (breath rule)
+
+def _tok(name):
+    return remi.vocab()[name]
+
+
+def _feed_run(ph, n_notes, start=0, step=3, dur="Duration_0.3.12"):
+    """n back-to-back notes in bar 1 (each `step` ticks long, no gap)."""
+    for t in (remi.BOS, remi.BAR):
+        ph.step(_tok(t))
+    for k in range(n_notes):
+        for name in (f"Position_{start + k * step}", "Pitch_60", dur):
+            ph.step(_tok(name))
+
+
+def test_phrasing_quiet_until_the_run_is_long():
+    from src.generate import Phrasing
+    ph = Phrasing()
+    _feed_run(ph, Phrasing.RUN_START - 1)
+    assert ph.bias() is None
+
+
+def test_phrasing_penalizes_only_positions_without_a_rest():
+    from src.generate import Phrasing
+    ph = Phrasing()
+    _feed_run(ph, Phrasing.RUN_START + 1)     # 11 notes: last one ends at tick 33
+    b = ph.bias()
+    end = 3 * (Phrasing.RUN_START + 1)
+    assert b[_tok(f"Position_{end}")] < 0                      # straight on: penalized
+    assert b[_tok(f"Position_{end + Phrasing.GAP - 1}")] < 0   # rest shorter than an eighth
+    assert b[_tok(f"Position_{end + Phrasing.GAP}")] == 0      # an eighth rest: free
+    assert b[_tok(remi.BAR)] == 0 and b[_tok(remi.EOS)] == 0
+    assert b[_tok(f"Position_{end}")] == -2 * Phrasing.STEP   # 2 notes over the threshold
+
+
+def test_phrasing_penalty_is_capped_and_resets_after_a_rest():
+    from src.generate import Phrasing
+    ph = Phrasing()
+    _feed_run(ph, 15, step=2, dur="Duration_0.2.12")           # ends at tick 30
+    assert ph.bias().min() == -Phrasing.CAP
+    for name in ("Position_40", "Pitch_60", "Duration_0.2.12"):  # after a 10-tick rest
+        ph.step(_tok(name))
+    assert ph.run == 1 and ph.bias() is None
+
+
+def test_phrasing_samples_stay_valid_and_zero_is_the_model_as_trained():
+    model = SoloModel(TINY, "chords")
+    off = sample(model, CHORDS, n=3, seed=3)
+    assert [p["tokens"] for p in sample(model, CHORDS, n=3, seed=3, phrasing=0.0)] == \
+        [p["tokens"] for p in off]
+    for p in sample(model, CHORDS, n=3, temperature=1.0, top_p=1.0, seed=3, phrasing=2.0):
+        check_valid(p, bars=4)
+
+
+# ---------------------------------------------------------------- continuation (prefix)
+
+def test_prefix_is_kept_and_continued_validly():
+    from src.generate import continuation_prefix, sample_batch
+    model = SoloModel(TINY, "chords")
+    played = [{"pitch": 60, "onset": 0, "dur": 6}, {"pitch": 64, "onset": 30, "dur": 40}]
+    prefix = continuation_prefix(played, bars=2)
+    for p in sample_batch(model, [(CHORDS, "")], n=3, seed=1, temperature=1.0, top_p=1.0,
+                          prefix=prefix, phrasing=1.0)[0]:
+        assert p["tokens"][:len(prefix)] == prefix
+        check_valid(p, bars=4)
+        assert [n for n in p["notes"] if n["onset"] < 96][:2] == played
+
+
+def test_prefix_context_matches_the_training_context():
+    # the decoder must see the same bar_pos/beat for a prefix as it saw in training
+    played = [{"pitch": 60, "onset": 5, "dur": 6}, {"pitch": 64, "onset": 60, "dur": 4}]
+    from src.generate import continuation_prefix
+    prefix = continuation_prefix(played, bars=2)
+    g = Grammar(4, max_len=10_000)
+    ctx = []
+    for t in prefix:
+        g.step(t)
+        ctx.append(g.context())
+    bar_pos, beat = remi.token_context(prefix)
+    assert [c[0] for c in ctx] == bar_pos and [c[1] for c in ctx] == beat
+
+
+def test_bad_prefix_raises():
+    from src.generate import sample_batch
+    model = SoloModel(TINY, "chords")
+    with pytest.raises(ValueError):
+        sample_batch(model, [(CHORDS, "")], prefix=[_vocab().bar])      # no BOS
